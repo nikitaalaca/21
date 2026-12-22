@@ -132,7 +132,7 @@ struct DashboardView: View {
                 }
 
                 HStack(spacing: 6) {
-                    ForEach(DriveProfile.allCases) { profile in
+                    ForEach(DriveProfile.allCases, id: \.self) { profile in
                         let active = obd.activeProfile == profile
                         Button {
                             withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { obd.setProfile(profile) }
@@ -272,7 +272,7 @@ struct DashboardView: View {
                     ForEach(MediaPlayerManager.SourceProvider.allCases) { p in Text(p.rawValue).tag(p) }
                 }
                 .pickerStyle(.segmented)
-                .onChange(of: media.provider) { _ in media.syncNowPlaying() }
+                .onChange(of: media.provider) { _, _ in media.syncNowPlaying() }
 
                 VStack(spacing: 16) {
                     if let art = media.artwork {
@@ -439,7 +439,7 @@ struct DashboardView: View {
                     TextField("Команда (например ATRV)", text: $customCommand).textFieldStyle(.roundedBorder)
                     Button("Отправить") { obd.sendRawCommand(customCommand) }.buttonStyle(.borderedProminent).tint(accent)
                 }.padding(.horizontal)
-                List(obd.consoleLog.reversed(), id: \.self) { line in Text(line).font(.system(size: 11, design: .monospaced)) }
+                List(obd.consoleLogs.reversed(), id: \.self) { line in Text(line).font(.system(size: 11, design: .monospaced)) }
             }
             .navigationTitle("Консоль ELM327")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Готово") { showConsole = false } } }

@@ -2,7 +2,7 @@ import Foundation
 import CoreBluetooth
 import Combine
 
-enum DriveProfile: String, CaseIterable, Identifiable {
+enum DriveProfile: String, CaseIterable, Identifiable, Equatable, Hashable {
     case warmup = "Прогрев"
     case highway = "Трасса"
     case sport = "Спорт"
@@ -80,6 +80,7 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
 
     // Журнал консоли ELM327
     @Published var consoleLogs: [String] = []
+    var consoleLog: [String] { consoleLogs }
     @Published var rawBufferPreview: String = ""
 
     // Настройки и одометр ВАЗ 2114
@@ -94,6 +95,7 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
 
     // Тест генератора и АКБ
     @Published var generatorTestRunning = false
+    var batteryTestRunning: Bool { generatorTestRunning }
     @Published var generatorTestStatus = "Нажмите «Запустить тест»"
     @Published var lastGeneratorReport: GeneratorTestReport?
 
@@ -729,7 +731,19 @@ private func extractBytes(from hex: String) -> [UInt8] {
         }
     }
 
+    func exportCSV() -> String {
+        let rpmStr = rpm.map { String(format: "%.0f", $0) } ?? ""
+        let spdStr = speedKmh.map { String(format: "%.1f", $0) } ?? ""
+        let cltStr = coolant.map { String(format: "%.1f", $0) } ?? ""
+        let vStr = (voltage ?? adapterVoltage).map { String(format: "%.2f", $0) } ?? ""
+        return "rpm,speed_kmh,coolant_c,voltage_v,odometer_km\n\(rpmStr),\(spdStr),\(cltStr),\(vStr),\(odometerKm)"
+    }
+
     // MARK: - Generator & Battery Test
+
+    func startBatteryTest() {
+        runGeneratorTest()
+    }
 
     func runGeneratorTest() {
         guard !generatorTestRunning else { return }
