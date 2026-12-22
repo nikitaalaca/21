@@ -6,8 +6,29 @@ final class GPSLocationManager: NSObject, ObservableObject {
     @Published var speedKmh: Double = 0
     @Published var altitudeM: Double = 0
     @Published var courseDeg: Double = 0
-    @Published var coordinate: CLLocationCoordinate2D?
-    @Published var authorizationStatus: CLAuthorizationStatus = .notDetermined
+
+    // Хранимые @Published с didSet-синхронизацией statusText —
+    // обходит баг dynamic member lookup у @EnvironmentObject+computed property.
+    @Published var coordinate: CLLocationCoordinate2D? {
+        didSet { updateStatusText() }
+    }
+
+    @Published var authorizationStatus: CLAuthorizationStatus = .notDetermined {
+        didSet { updateStatusText() }
+    }
+
+    @Published var statusText: String = "Ожидание доступа"
+
+    private func updateStatusText() {
+        switch authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways:
+            statusText = coordinate != nil ? "GPS активен" : "Поиск спутников…"
+        case .denied, .restricted:
+            statusText = "Нет доступа к GPS"
+        default:
+            statusText = "Ожидание доступа"
+        }
+    }
 
     private let manager = CLLocationManager()
     private var isStarted = false
