@@ -74,6 +74,7 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
         didSet { saveState() }
     }
 
+    // Расширенный набор PID (15+ параметров)
     @Published var rpm: Double?
     @Published var speedKmh: Double?
     @Published var coolant: Double?
@@ -93,10 +94,12 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
     @Published var ambientTempC: Double?
     @Published var dtcCodes: [DTCItem] = []
 
+    // Журнал консоли ELM327
     @Published var consoleLogs: [String] = []
     var consoleLog: [String] { consoleLogs }
     @Published var rawBufferPreview: String = ""
 
+    // Настройки и одометр ВАЗ 2114
     @Published var tankCapacityL: Double = 43.0 { didSet { saveState() } }
     @Published var odometerKm: Int = 148_320 { didSet { saveState() } }
     @Published var fuelPriceRub: Double = 58.5 { didSet { saveState() } }
@@ -106,12 +109,14 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
     @Published var tripHistory: [TripLogEntry] = []
     @Published var maintenanceItems: [MaintenanceItem] = []
 
+    // Тест генератора и АКБ
     @Published var generatorTestRunning = false
     var batteryTestRunning: Bool { generatorTestRunning }
     @Published var generatorTestStatus = "Нажмите «Запустить тест»"
     var batteryTestResult: String { generatorTestStatus }
     @Published var lastGeneratorReport: GeneratorTestReport?
 
+    // Совместимость с DashboardView (статистика, история, 0–100, автопереподключение)
     @Published var autoReconnect: Bool = true
     @Published var history: [TelemetrySample] = []
     @Published var tripMaxSpeed: Double = 0
@@ -187,6 +192,7 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
         }
     }
 
+    // Предупреждения
     @Published var isOverheating = false
     @Published var overheatThreshold: Double = 105.0
     @Published var isVoltageAlert = false
@@ -215,6 +221,7 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
     /// Флаг, запрещающий `didSet → saveState()` во время `loadState()`.
     private var isLoadingState = false
 
+    // Универсальный список опроса — работает и с K-Line (M73/BOSCH), и с CAN-клонами
     private let universalPollPIDs: [OBDCommandSpec] = [
         OBDCommandSpec(cmd: "010C", label: "RPM", interval: 0.35),
         OBDCommandSpec(cmd: "010D", label: "SPEED", interval: 0.35),
@@ -332,6 +339,8 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
     }
 
     private func loadState() {
+        // FIX: блокируем didSet→saveState на время загрузки,
+        // иначе tripHistory/maintenanceItems перезаписываются пустыми массивами.
         isLoadingState = true
         defer { isLoadingState = false }
 
@@ -555,7 +564,7 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
         stftPct = 1.2
         ltftPct = -0.8
         fuelLevelPct = 62
-        // FIX: runtimeSec растёт ×1 в секунду (demoTick += 0.25 каждые 0.25с → Int(demoTick) +1 каждую 1с)
+        // FIX: runtimeSec растёт ×1/сек (demoTick += 0.25 каждые 0.25с → Int(demoTick)+1 раз в секунду)
         runtimeSec = 120 + Int(demoTick)
         dtcCodes = []
         evaluateAlerts()
@@ -630,13 +639,14 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
 
     private func flushQueueIfReady() {
         guard isConnected, let char = writeChar, let peripheral = connectedPeripheral else { return }
-        guard pendingCommand == nil else {
-            if Date().timeIntervalSince(lastCommandSentAt) > 2.2 {
-                pendingCommand = nil
-            } else {
-                return
-            }
+
+        // FIX: guard без fall-through. Если команда висит дольше 2.2 с — сбрасываем
+        // (защита от зависания очереди при молчании клона ELM327), иначе просто ждём.
+        if pendingCommand != nil {
+            guard Date().timeIntervalSince(lastCommandSentAt) > 2.2 else { return }
+            pendingCommand = nil
         }
+
         guard !commandQueue.isEmpty else { return }
 
         let nextCmd = commandQueue.removeFirst()
@@ -668,14 +678,16 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
         enqueueCommand(spec.cmd, priority: false)
     }
 
-    // MARK: - Frame Parsing
+    // MARK: - Frame Parsing (устойчиво к клонам и склейке BLE)
 
     private func consumeBuffer(_ incoming: String) {
         rxBuffer += incoming.replacingOccurrences(of: "\0", with: "")
         rawBufferPreview = String(rxBuffer.suffix(160))
 
+        // Разбираем полные строки по \r, \n или приглашению '>'
         let delims = CharacterSet(charactersIn: "\r\n>")
         var parts = rxBuffer.components(separatedBy: delims)
+        // Последний фрагмент может быть неполным — оставляем в буфере
         rxBuffer = parts.popLast() ?? ""
 
         for rawLine in parts {
@@ -692,16 +704,19 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
     }
 
     private func parseLine(_ line: String) {
+        // Версия чипа
         if line.contains("ELM327") || line.contains("OBDII") || line.contains("STN") || line.contains("VLINK") {
             adapterChipInfo = line
             return
         }
 
+        // Номер протокола
         if line.hasPrefix("AUTO,") || line.contains("ISO 14230") || line.contains("ISO 15765") || line.contains("ISO 9141") || line.contains("SAE J1850") {
             activeProtocolName = line
             return
         }
 
+        // Ошибки шины / автоперебор протокола для совместимости со всеми клонами
         if line.contains("NO DATA") || line.contains("BUS INIT: ...ERROR") || line.contains("ERR") || line.contains("UNABLE TO CONNECT") {
             noDataStreak += 1
             if isInitializingProtocol && noDataStreak >= 3 {
@@ -716,6 +731,7 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
             return
         }
 
+        // Строгий парсер ATRV (отсекает 327.00V и мусор из hex-ответов)
         if let v = parseStrictVoltage(line) {
             adapterVoltage = v
             if voltage == nil { voltage = v }
@@ -723,11 +739,13 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
             return
         }
 
+        // Очищаем пробелы для hex-PID
         let hex = line.replacingOccurrences(of: " ", with: "")
         guard hex.count >= 4 else { return }
 
-        // FIX: порядок 43 → 4100 → 41; используем hasPrefix вместо range(of:)
-        // (раньше range(of: "41") мог перехватить DTC-ответ "43 01 41 xx" и распарсить как Mode 01)
+        // FIX: порядок проверок 43 → 4100 → 41 через hasPrefix.
+        // Раньше range(of: "41") мог перехватить DTC-ответ "43 01 41 xx"
+        // и распарсить его как Mode 01.
 
         // DTC Mode 03 — проверяем ПЕРВЫМ
         if hex.hasPrefix("43") {
@@ -735,7 +753,7 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
             return
         }
 
-        // Supported PIDs (4100 ...)
+        // Поддерживаемые PID (41 00 ...)
         if hex.hasPrefix("4100") {
             let payload = String(hex.dropFirst(4))
             if payload.count >= 8, let mask = UInt32(payload.prefix(8), radix: 16) {
@@ -746,7 +764,7 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
             return
         }
 
-        // Mode 01 ответы
+        // Разбор Mode 01 ответов
         if hex.hasPrefix("41") {
             let body = String(hex.dropFirst(2))
             guard body.count >= 2 else { return }
@@ -811,43 +829,57 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
 
     private func applyPID(pid: String, bytes: [UInt8]) {
         switch pid {
-        case "04": engineLoadPct = Double(bytes[0]) * 100.0 / 255.0
-        case "05": coolant = Double(bytes[0]) - 40.0
-        case "06": stftPct = (Double(bytes[0]) - 128.0) * 100.0 / 128.0
-        case "07": ltftPct = (Double(bytes[0]) - 128.0) * 100.0 / 128.0
-        case "0B": mapKpa = Double(bytes[0])
-        case "0C":
+        case "04": // Engine Load
+            engineLoadPct = Double(bytes[0]) * 100.0 / 255.0
+        case "05": // Coolant
+            coolant = Double(bytes[0]) - 40.0
+        case "06": // STFT
+            stftPct = (Double(bytes[0]) - 128.0) * 100.0 / 128.0
+        case "07": // LTFT
+            ltftPct = (Double(bytes[0]) - 128.0) * 100.0 / 128.0
+        case "0B": // MAP
+            mapKpa = Double(bytes[0])
+        case "0C": // RPM
             if bytes.count >= 2 {
                 rpm = (Double(bytes[0]) * 256.0 + Double(bytes[1])) / 4.0
             }
-        case "0D": speedKmh = Double(bytes[0])
-        case "0E": timingAdvanceDeg = Double(bytes[0]) / 2.0 - 64.0
-        case "0F": intakeTempC = Double(bytes[0]) - 40.0
-        case "10":
+        case "0D": // Speed
+            speedKmh = Double(bytes[0])
+        case "0E": // Timing advance
+            timingAdvanceDeg = Double(bytes[0]) / 2.0 - 64.0
+        case "0F": // IAT
+            intakeTempC = Double(bytes[0]) - 40.0
+        case "10": // MAF
             if bytes.count >= 2 {
                 mafGs = (Double(bytes[0]) * 256.0 + Double(bytes[1])) / 100.0
             }
-        case "11": throttlePct = Double(bytes[0]) * 100.0 / 255.0
-        case "1F":
+        case "11": // TPS
+            throttlePct = Double(bytes[0]) * 100.0 / 255.0
+        case "1F": // Runtime
             if bytes.count >= 2 {
                 runtimeSec = Int(bytes[0]) * 256 + Int(bytes[1])
             }
-        case "2F": fuelLevelPct = Double(bytes[0]) * 100.0 / 255.0
-        case "33": baroKpa = Double(bytes[0])
-        case "42":
+        case "2F": // Fuel level
+            fuelLevelPct = Double(bytes[0]) * 100.0 / 255.0
+        case "33": // Baro
+            baroKpa = Double(bytes[0])
+        case "42": // ECU Voltage
             if bytes.count >= 2 {
                 let v = (Double(bytes[0]) * 256.0 + Double(bytes[1])) / 1000.0
                 if (5.0...18.5).contains(v) {
                     voltage = v
                 }
             }
-        case "46": ambientTempC = Double(bytes[0]) - 40.0
-        default: break
+        case "46": // Ambient temp
+            ambientTempC = Double(bytes[0]) - 40.0
+        default:
+            break
         }
         evaluateAlerts()
     }
 
     private func parseDTC(payload: String) {
+        // FIX: возвращаем [DTCItem] с описаниями вместо [String]
         var items: [DTCItem] = []
         let bytes = extractBytes(from: payload)
         var i = 0
@@ -962,9 +994,12 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
 extension BluetoothOBDManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         switch central.state {
-        case .poweredOn: statusText = "Bluetooth готов"
-        case .poweredOff: statusText = "Bluetooth выключен"
-        default: statusText = "Ожидание Bluetooth"
+        case .poweredOn:
+            statusText = "Bluetooth готов"
+        case .poweredOff:
+            statusText = "Bluetooth выключен"
+        default:
+            statusText = "Ожидание Bluetooth"
         }
     }
 
@@ -1010,6 +1045,7 @@ extension BluetoothOBDManager: CBCentralManagerDelegate, CBPeripheralDelegate {
                 peripheral.setNotifyValue(true, for: c)
             }
             if c.properties.contains(.write) || c.properties.contains(.writeWithoutResponse) {
+                // Предпочитаем характеристики серийного моста ELM327 BLE (FFF2 / AE01 / 2AF1)
                 let uuid = c.uuid.uuidString.uppercased()
                 if writeChar == nil || uuid.contains("FFF2") || uuid.contains("AE01") || uuid.contains("2AF1") {
                     writeChar = c
