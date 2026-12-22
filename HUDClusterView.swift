@@ -1,18 +1,16 @@
 import SwiftUI
-import CoreMotion
 import QuartzCore
 
-/// Полноценный цифровой HUD / щиток приборов VAZ DRIVE v7 в стиле спортивной приборной панели:
+/// Полноценный цифровой HUD / щиток приборов VAZ DRIVE v8 в стиле спортивной приборной панели:
 /// - Левая шкала: скорость 0–220 км/ч (OBD 010D) с делениями, оранжевым прогрессом и запасом хода.
 /// - Центр: силуэт авто вид сверху с реальными показателями ЭБУ (ОЖ, бортсеть, дроссель, MAP) и GPS-скоростью.
 /// - Правая шкала: тахометр 0–8 ×1000 RPM с красной зоной 6–8, крупной передачей, активным профилем и температурой ОЖ.
-/// - Поддержка зеркального режима для проекции на лобовое стекло и переключения DEMO прямо с экрана HUD.
-/// - 3D-параллакс от гироскопа + эффект временного искажения (ghost trail + motion smear) при движении дуг и стрелок.
+/// - Без параллакса от гироскопа: чёткая, стабильная и адаптивная вёрстка под все размеры iPhone и iPad.
+/// - Эффект временного искажения (ghost trail + motion smear) при движении дуг и стрелок.
 struct HUDClusterView: View {
     @EnvironmentObject private var obd: BluetoothOBDManager
     @EnvironmentObject private var gps: GPSLocationManager
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var gyro = HUDGyroTiltManager()
     @State private var mirrored = false
 
     private let bg = Color(red: 0.04, green: 0.045, blue: 0.055)
@@ -22,67 +20,67 @@ struct HUDClusterView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let isLandscape = geo.size.width > geo.size.height
+            let w = geo.size.width
+            let h = geo.size.height
+            let isLandscape = w > h
+
+            // Адаптивный размер шкал с учётом безопасной зоны на всех iPhone / iPad
+            let gaugeSize: CGFloat = isLandscape
+                ? min(h * 0.66, w * 0.30, 320)
+                : min(w * 0.43, h * 0.32, 220)
+
             ZStack {
                 bg.ignoresSafeArea()
                 HUDTopographicBackground()
                     .opacity(0.22)
-                    .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 0.32)
                     .ignoresSafeArea()
 
-                VStack(spacing: isLandscape ? 8 : 14) {
+                VStack(spacing: isLandscape ? 6 : 14) {
                     topHeader
-                        .padding(.horizontal, 18)
-                        .padding(.top, isLandscape ? 8 : 12)
-                        .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 0.55)
+                        .padding(.horizontal, isLandscape ? 16 : 14)
+                        .padding(.top, isLandscape ? 6 : 12)
+
+                    Spacer(minLength: 0)
 
                     if isLandscape {
-                        HStack(alignment: .center, spacing: 14) {
-                            speedGauge(size: min(geo.size.height * 0.72, geo.size.width * 0.31))
-                                .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 1.0)
-                            centerCarTelemetry(compact: true)
-                                .frame(maxWidth: geo.size.width * 0.28)
-                                .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 1.35)
-                            rpmGauge(size: min(geo.size.height * 0.72, geo.size.width * 0.31))
-                                .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 1.0)
+                        HStack(alignment: .center, spacing: max(8, w * 0.02)) {
+                            speedGauge(size: gaugeSize)
+                            centerCarTelemetry(compact: true, availableWidth: min(w * 0.28, 260), availableHeight: gaugeSize)
+                                .frame(maxWidth: min(w * 0.29, 270))
+                            rpmGauge(size: gaugeSize)
                         }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, 12)
                     } else {
-                        VStack(spacing: 14) {
-                            HStack(spacing: 12) {
-                                speedGauge(size: min(geo.size.width * 0.44, 190))
-                                    .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 1.0)
-                                rpmGauge(size: min(geo.size.width * 0.44, 190))
-                                    .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 1.0)
+                        VStack(spacing: 16) {
+                            HStack(spacing: 10) {
+                                speedGauge(size: gaugeSize)
+                                rpmGauge(size: gaugeSize)
                             }
-                            centerCarTelemetry(compact: false)
-                                .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 1.35)
+                            centerCarTelemetry(compact: false, availableWidth: w - 28, availableHeight: h * 0.30)
                         }
                         .padding(.horizontal, 14)
                     }
 
+                    Spacer(minLength: 0)
+
                     bottomStatusStrip
-                        .padding(.horizontal, 18)
-                        .padding(.bottom, isLandscape ? 8 : 14)
-                        .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 0.55)
+                        .padding(.horizontal, isLandscape ? 18 : 16)
+                        .padding(.bottom, isLandscape ? 6 : 12)
                 }
                 .scaleEffect(x: mirrored ? -1 : 1, y: 1)
             }
         }
         .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
         .onAppear {
             gps.requestAndStart()
-            gyro.start()
-        }
-        .onDisappear {
-            gyro.stop()
         }
     }
 
     // MARK: - Top Header
 
     private var topHeader: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             HStack(spacing: 6) {
                 Circle()
                     .fill(obd.isConnected ? Color.green : (obd.isDemoMode ? orange : Color.gray))
@@ -90,6 +88,7 @@ struct HUDClusterView: View {
                 Text(obd.isConnected ? "OBD LIVE" : (obd.isDemoMode ? "DEMO M73" : "OFFLINE"))
                     .font(.system(size: 11, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
+                    .lineLimit(1)
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 6)
@@ -99,15 +98,18 @@ struct HUDClusterView: View {
                 Text("\(Int(iat))°C")
                     .font(.system(size: 12, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(1)
             }
 
-            Spacer()
+            Spacer(minLength: 4)
 
             Text(obd.isOverheating ? "ПЕРЕГРЕВ ОЖ" : (obd.isVoltageAlert ? "НАПРЯЖЕНИЕ!" : "ВАЗ 2114 · M73"))
                 .font(.system(size: 12, weight: .bold, design: .rounded))
-                .foregroundStyle((obd.isOverheating || obd.isVoltageAlert) ? redline : .white.opacity(0.7))
+                .foregroundStyle((obd.isOverheating || obd.isVoltageAlert) ? redline : .white.opacity(0.75))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
 
-            Spacer()
+            Spacer(minLength: 4)
 
             Button {
                 obd.toggleDemoMode()
@@ -119,27 +121,27 @@ struct HUDClusterView: View {
                     .padding(.vertical, 6)
                     .background(obd.isDemoMode ? orange : Color.white.opacity(0.10), in: Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(HUDPressScaleStyle())
 
             Button {
                 withAnimation(.easeInOut(duration: 0.2)) { mirrored.toggle() }
             } label: {
-                Image(systemName: "rectangle.portrait.and.arrow.right.and.arrow.left")
-                    .font(.system(size: 13, weight: .semibold))
+                Image(systemName: "arrow.left.and.right")
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(mirrored ? orange : .white)
-                    .padding(8)
-                    .background(Color.white.opacity(0.10), in: Circle())
+                    .frame(width: 30, height: 30)
+                    .background(Color.white.opacity(mirrored ? 0.20 : 0.10), in: Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(HUDPressScaleStyle())
 
             Button { dismiss() } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(.white)
-                    .padding(8)
+                    .frame(width: 30, height: 30)
                     .background(Color.white.opacity(0.10), in: Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(HUDPressScaleStyle())
         }
     }
 
@@ -151,13 +153,11 @@ struct HUDClusterView: View {
         let rangeText = obd.estimatedRangeKm.map { "\($0) км" } ?? "—"
 
         return ZStack {
-            // Track
             Circle()
                 .trim(from: 0.0, to: 0.75)
                 .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: size * 0.085, lineCap: .butt))
                 .rotationEffect(.degrees(135))
 
-            // Temporal active arc + trailing needle indicator (ghost trail & distortion)
             TemporalGaugeArcAndNeedle(
                 progress: progress,
                 size: size,
@@ -165,9 +165,13 @@ struct HUDClusterView: View {
                 lineWidth: size * 0.085
             )
 
-            // Ticks 0...220
-            GaugeTicksView(steps: 44, majorEvery: 4, labels: stride(from: 0, through: 220, by: 20).map { "\($0)" }, size: size, redlineFrom: nil)
-                .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 0.28)
+            GaugeTicksView(
+                steps: 44,
+                majorEvery: 4,
+                labels: stride(from: 0, through: 220, by: 20).map { "\($0)" },
+                size: size,
+                redlineFrom: nil
+            )
 
             VStack(spacing: 2) {
                 Text("\(Int(speed.rounded()))")
@@ -186,9 +190,8 @@ struct HUDClusterView: View {
                         .monospacedDigit()
                         .foregroundStyle(.white.opacity(0.85))
                 }
-                .padding(.top, size * 0.07)
+                .padding(.top, size * 0.06)
             }
-            .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 0.48)
         }
         .frame(width: size, height: size)
     }
@@ -201,13 +204,11 @@ struct HUDClusterView: View {
         let coolantText = obd.coolant.map { "\(Int($0))°C" } ?? "—"
 
         return ZStack {
-            // Track
             Circle()
                 .trim(from: 0.0, to: 0.75)
                 .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: size * 0.085, lineCap: .butt))
                 .rotationEffect(.degrees(135))
 
-            // Temporal active arc + trailing needle indicator (ghost trail & distortion)
             TemporalGaugeArcAndNeedle(
                 progress: progress,
                 size: size,
@@ -215,15 +216,18 @@ struct HUDClusterView: View {
                 lineWidth: size * 0.085
             )
 
-            // Redline accent band (6..8)
             Circle()
                 .trim(from: 0.75 * 0.75, to: 0.75)
                 .stroke(redline.opacity(0.75), style: StrokeStyle(lineWidth: size * 0.02, lineCap: .butt))
                 .rotationEffect(.degrees(135))
 
-            // Ticks 0...8
-            GaugeTicksView(steps: 40, majorEvery: 5, labels: (0...8).map { "\($0)" }, size: size, redlineFrom: 30)
-                .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 0.28)
+            GaugeTicksView(
+                steps: 40,
+                majorEvery: 5,
+                labels: (0...8).map { "\($0)" },
+                size: size,
+                redlineFrom: 30
+            )
 
             VStack(spacing: 2) {
                 Text(obd.estimatedGear)
@@ -232,6 +236,8 @@ struct HUDClusterView: View {
                 Text(obd.activeProfile.rawValue)
                     .font(.system(size: size * 0.072, weight: .semibold, design: .rounded))
                     .foregroundStyle(orange)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                 HStack(spacing: 4) {
                     Image(systemName: "thermometer.medium")
                         .font(.system(size: size * 0.055))
@@ -241,31 +247,32 @@ struct HUDClusterView: View {
                         .monospacedDigit()
                         .foregroundStyle(obd.isOverheating ? redline : .white.opacity(0.85))
                 }
-                .padding(.top, size * 0.07)
+                .padding(.top, size * 0.06)
             }
-            .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 0.48)
         }
         .frame(width: size, height: size)
     }
 
     // MARK: - Center Car Silhouette + Real OBD Telemetry
 
-    private func centerCarTelemetry(compact: Bool) -> some View {
+    private func centerCarTelemetry(compact: Bool, availableWidth: CGFloat, availableHeight: CGFloat) -> some View {
         let voltText = (obd.voltage ?? obd.adapterVoltage).map { String(format: "%.1fV", $0) } ?? "—"
         let throttleText = obd.throttlePct.map { "\(Int($0))%" } ?? "—"
         let mapText = obd.mapKpa.map { "\(Int($0))" } ?? "—"
         let mafText = obd.mafGs.map { String(format: "%.1f", $0) } ?? "—"
+        let carW = compact ? min(54, max(40, availableWidth * 0.24)) : 70
+        let carH = compact ? min(108, max(82, availableHeight * 0.56)) : 134
 
-        return HStack(spacing: compact ? 8 : 14) {
-            VStack(spacing: compact ? 18 : 22) {
-                sideMetric(value: voltText, unit: "бортсеть", alert: obd.isVoltageAlert)
-                sideMetric(value: throttleText, unit: "дроссель", alert: false)
+        return HStack(spacing: compact ? 6 : 14) {
+            VStack(spacing: compact ? 16 : 22) {
+                sideMetric(value: voltText, unit: "бортсеть", alert: obd.isVoltageAlert, compact: compact)
+                sideMetric(value: throttleText, unit: "дроссель", alert: false, compact: compact)
             }
             .frame(maxWidth: .infinity)
 
             VStack(spacing: 6) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 28, style: .continuous)
+                    RoundedRectangle(cornerRadius: carW * 0.45, style: .continuous)
                         .fill(
                             LinearGradient(
                                 colors: [Color.white.opacity(0.28), Color.white.opacity(0.08), Color.white.opacity(0.20)],
@@ -273,26 +280,25 @@ struct HUDClusterView: View {
                                 endPoint: .bottom
                             )
                         )
-                        .frame(width: compact ? 58 : 74, height: compact ? 112 : 140)
+                        .frame(width: carW, height: carH)
                         .overlay(
-                            RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            RoundedRectangle(cornerRadius: carW * 0.45, style: .continuous)
                                 .stroke(Color.white.opacity(0.35), lineWidth: 1)
                         )
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    RoundedRectangle(cornerRadius: carW * 0.25, style: .continuous)
                         .fill(Color.black.opacity(0.65))
-                        .frame(width: compact ? 42 : 54, height: compact ? 54 : 68)
+                        .frame(width: carW * 0.72, height: carH * 0.48)
                         .offset(y: -4)
-                    Image(systemName: "car.top.door.front.left.and.front.right.and.rear.left.and.rear.right.open")
-                        .opacity(0)
                 }
                 Text("GPS \(Int(gps.speedKmh))")
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.55))
+                    .lineLimit(1)
             }
 
-            VStack(spacing: compact ? 18 : 22) {
-                sideMetric(value: mapText, unit: "MAP кПа", alert: false)
-                sideMetric(value: mafText, unit: "MAF г/с", alert: false)
+            VStack(spacing: compact ? 16 : 22) {
+                sideMetric(value: mapText, unit: "MAP кПа", alert: false, compact: compact)
+                sideMetric(value: mafText, unit: "MAF г/с", alert: false, compact: compact)
             }
             .frame(maxWidth: .infinity)
         }
@@ -308,15 +314,18 @@ struct HUDClusterView: View {
         )
     }
 
-    private func sideMetric(value: String, unit: String, alert: Bool) -> some View {
+    private func sideMetric(value: String, unit: String, alert: Bool, compact: Bool) -> some View {
         VStack(spacing: 1) {
             Text(value)
-                .font(.system(size: 17, weight: .bold, design: .rounded))
+                .font(.system(size: compact ? 15 : 17, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(alert ? redline : .white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
             Text(unit)
-                .font(.system(size: 10, weight: .medium, design: .rounded))
+                .font(.system(size: compact ? 9 : 10, weight: .medium, design: .rounded))
                 .foregroundStyle(.white.opacity(0.50))
+                .lineLimit(1)
         }
     }
 
@@ -331,6 +340,7 @@ struct HUDClusterView: View {
                 Text(obd.dtcCodes.isEmpty ? "Ошибок нет" : "Ошибок: \(obd.dtcCodes.count)")
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(obd.dtcCodes.isEmpty ? .white.opacity(0.6) : orange)
+                    .lineLimit(1)
             }
 
             Spacer()
@@ -339,6 +349,7 @@ struct HUDClusterView: View {
                 .font(.system(size: 12, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.7))
+                .lineLimit(1)
 
             Spacer()
 
@@ -346,112 +357,17 @@ struct HUDClusterView: View {
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.65))
+                .lineLimit(1)
         }
     }
 }
 
-// MARK: - Gyroscope 3D Parallax Manager
-
-@MainActor
-private final class HUDGyroTiltManager: ObservableObject {
-    @Published private(set) var pitch: Double = 0
-    @Published private(set) var roll: Double = 0
-
-    private let motionManager = CMMotionManager()
-    private var targetPitch: Double = 0
-    private var targetRoll: Double = 0
-    private var displayLink: CADisplayLink?
-    private var linkTarget: DisplayLinkProxy?
-    private var lastTick: CFTimeInterval?
-
-    func start(updateInterval: TimeInterval = 1.0 / 60.0) {
-        guard displayLink == nil, motionManager.isDeviceMotionAvailable else { return }
-
-        motionManager.deviceMotionUpdateInterval = updateInterval
-        motionManager.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
-            guard let self, let att = data?.attitude else { return }
-            let limit = 0.24
-            self.targetPitch = min(limit, max(-limit, att.pitch))
-            self.targetRoll = min(limit, max(-limit, att.roll))
-        }
-
-        let proxy = DisplayLinkProxy { [weak self] timestamp in
-            self?.step(timestamp: timestamp)
-        }
-        linkTarget = proxy
-
-        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.handle(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
-        link.add(to: .main, forMode: .common)
-        displayLink = link
-        lastTick = nil
-    }
-
-    func stop() {
-        motionManager.stopDeviceMotionUpdates()
-        displayLink?.invalidate()
-        displayLink = nil
-        linkTarget = nil
-        lastTick = nil
-    }
-
-    private func step(timestamp: CFTimeInterval) {
-        let dt: Double
-        if let prev = lastTick {
-            dt = min(0.05, max(1.0 / 120.0, timestamp - prev))
-        } else {
-            dt = 1.0 / 60.0
-        }
-        lastTick = timestamp
-
-        let alpha = 1.0 - exp(-dt * 9.0)
-        let nextPitch = pitch + (targetPitch - pitch) * alpha
-        let nextRoll = roll + (targetRoll - roll) * alpha
-
-        if abs(nextPitch - pitch) > 0.0004 || abs(nextRoll - roll) > 0.0004 {
-            pitch = nextPitch
-            roll = nextRoll
-        }
-    }
-
-    private final class DisplayLinkProxy: NSObject {
-        private let callback: (CFTimeInterval) -> Void
-        init(callback: @escaping (CFTimeInterval) -> Void) {
-            self.callback = callback
-        }
-        @objc func handle(_ link: CADisplayLink) {
-            callback(link.timestamp)
-        }
-    }
-}
-
-private struct HUDParallaxModifier: ViewModifier {
-    let pitch: Double
-    let roll: Double
-    let depth: Double
-
-    func body(content: Content) -> some View {
-        content
-            .offset(
-                x: CGFloat(roll * 20.0 * depth),
-                y: CGFloat(-pitch * 14.0 * depth)
-            )
-            .rotation3DEffect(
-                .radians(pitch * 0.28 * depth),
-                axis: (x: 1, y: 0, z: 0),
-                perspective: 0.72
-            )
-            .rotation3DEffect(
-                .radians(roll * 0.36 * depth),
-                axis: (x: 0, y: 1, z: 0),
-                perspective: 0.72
-            )
-    }
-}
-
-private extension View {
-    func hudParallax(pitch: Double, roll: Double, depth: Double) -> some View {
-        modifier(HUDParallaxModifier(pitch: pitch, roll: roll, depth: depth))
+private struct HUDPressScaleStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.90 : 1.0)
+            .opacity(configuration.isPressed ? 0.82 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.65), value: configuration.isPressed)
     }
 }
 
@@ -478,7 +394,6 @@ private struct TemporalGaugeArcAndNeedle: View {
             let stretch = 1.0 + min(0.18, abs(velocity) * 0.35)
 
             ZStack {
-                // Призрачные следы дуги и указателя (эффект временного искажения)
                 ForEach(Array(trailProgress.enumerated()), id: \.offset) { idx, past in
                     let p = max(0, min(1, past))
                     let factor = Double(idx + 1) / Double(trailCount + 1)
@@ -501,13 +416,11 @@ private struct TemporalGaugeArcAndNeedle: View {
                         .blur(radius: CGFloat(trailCount - idx) * 0.9)
                 }
 
-                // Основная активная дуга
                 Circle()
                     .trim(from: 0.0, to: 0.75 * clamped)
                     .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt))
                     .rotationEffect(.degrees(135))
 
-                // Основная метка-стрелка с лёгким кинетическим растяжением
                 let mainAngle = 135.0 + 270.0 * clamped
                 Capsule()
                     .fill(Color.white)

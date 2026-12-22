@@ -1,6 +1,26 @@
 import SwiftUI
 import MapKit
 import Charts
+import UIKit
+
+// MARK: - Тактильная анимация нажатия и виброотклик (CarPlay)
+private struct CarPlayPressStyle: ButtonStyle {
+    var haptic: UIImpactFeedbackGenerator.FeedbackStyle = .light
+    var scale: CGFloat = 0.92
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? scale : 1.0)
+            .brightness(configuration.isPressed ? 0.06 : 0.0)
+            .opacity(configuration.isPressed ? 0.88 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.62), value: configuration.isPressed)
+            .onChange(of: configuration.isPressed) { _, pressed in
+                if pressed {
+                    UIImpactFeedbackGenerator(style: haptic).impactOccurred()
+                }
+            }
+    }
+}
 
 struct DashboardView: View {
     @EnvironmentObject private var obd: BluetoothOBDManager
@@ -8,11 +28,12 @@ struct DashboardView: View {
     @EnvironmentObject private var gps: GPSLocationManager
     @AppStorage("vazdrive.nightMode") private var nightMode = false
 
-    @State private var selectedTab = 0
+    @State private var selectedTab = 0 // 0=Grid, 1=Maps, 2=Media, 3=Diag, 4=Settings, 5=CarPlay Split
     @State private var showSafety = false
     @State private var showHUD = false
     @State private var showConsole = false
     @State private var customCommand = "ATRV"
+    @Namespace private var dockNamespace
 
     // Внутренний поиск и маршруты на карте
     @State private var searchQuery = ""
@@ -38,11 +59,13 @@ struct DashboardView: View {
 
             Group {
                 if isLandscape {
-                    carPlayLandscapeRoot
+                    carPlayLandscapeRoot(size: geo.size)
                         .preferredColorScheme(.dark)
+                        .environment(\.colorScheme, .dark)
                 } else {
                     portraitTabRoot
                         .preferredColorScheme(nightMode ? .dark : .light)
+                        .environment(\.colorScheme, nightMode ? .dark : .light)
                 }
             }
         }
@@ -59,7 +82,7 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: - Portrait Root (прежний интерфейс)
+    // MARK: - Portrait Root
 
     private var portraitTabRoot: some View {
         let pageBg = nightMode ? Color(red: 0.04, green: 0.05, blue: 0.07) : Color(red: 0.955, green: 0.96, blue: 0.975)
@@ -82,7 +105,7 @@ struct DashboardView: View {
 
             VStack(spacing: 0) {
                 topBar
-                mediaView
+                mediaView(isLandscape: false)
             }
             .background(pageBg.ignoresSafeArea())
             .tabItem { Label("Музыка", systemImage: "music.note") }
@@ -108,53 +131,60 @@ struct DashboardView: View {
 
     // MARK: - Landscape CarPlay Mode
 
-    private var carPlayLandscapeRoot: some View {
+    private func carPlayLandscapeRoot(size: CGSize) -> some View {
         let bg = Color(red: 0.04, green: 0.045, blue: 0.055)
+        let dockWidth: CGFloat = min(74, max(62, size.width * 0.088))
+
         return ZStack {
             bg.ignoresSafeArea()
 
-            HStack(spacing: 12) {
-                // Левый вертикальный Dock в стиле Apple CarPlay
-                carPlayDock
-                    .frame(width: 72)
+            HStack(spacing: 10) {
+                carPlayDock(height: size.height - 16)
+                    .frame(width: dockWidth)
 
-                // Основная рабочая область
                 Group {
                     switch selectedTab {
                     case 0:
-                        carPlayHomeGrid
+                        carPlayHomeGrid(height: size.height - 16)
+                            .transition(.asymmetric(insertion: .scale(scale: 0.96).combined(with: .opacity), removal: .opacity))
+                    case 5:
+                        carPlaySplitDashboard
+                            .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
                     case 1:
                         maps
-                            .padding(.top, 8)
-                            .padding(.trailing, 8)
+                            .padding(.top, 4)
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     case 2:
-                        mediaView
-                            .padding(.top, 8)
-                            .padding(.trailing, 8)
+                        mediaView(isLandscape: true)
+                            .padding(.top, 4)
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     case 3:
                         diagnostics
-                            .padding(.top, 8)
-                            .padding(.trailing, 8)
+                            .padding(.top, 4)
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     default:
                         settings
-                            .padding(.top, 8)
-                            .padding(.trailing, 8)
+                            .padding(.top, 4)
+                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
         }
     }
 
-    private var carPlayDock: some View {
-        VStack(spacing: 10) {
+    private func carPlayDock(height: CGFloat) -> some View {
+        let btnSize: CGFloat = min(46, max(36, (height - 120) / 5.2))
+
+        return VStack(spacing: 6) {
             VStack(spacing: 2) {
                 Text(Date.now.formatted(date: .omitted, time: .shortened))
-                    .font(.system(size: 13, weight: .bold, design: .rounded))
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(.white)
+                    .lineLimit(1)
                 HStack(spacing: 3) {
                     Circle()
                         .fill(obd.isConnected ? Color.green : (obd.isDemoMode ? carPlayOrange : Color.gray))
@@ -162,190 +192,360 @@ struct DashboardView: View {
                     Text(obd.isConnected ? "OBD" : (obd.isDemoMode ? "DEMO" : "OFF"))
                         .font(.system(size: 8, weight: .bold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(1)
                 }
             }
             .padding(.top, 6)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
-            carPlayDockButton(icon: "gauge.with.needle.fill", tint: carPlayOrange, isActive: false) {
+            carPlayDockButton(icon: "gauge.with.needle.fill", tint: carPlayOrange, size: btnSize, isActive: false) {
                 showHUD = true
             }
-            carPlayDockButton(icon: "map.fill", tint: Color(red: 0.20, green: 0.72, blue: 0.45), isActive: selectedTab == 1) {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { selectedTab = 1 }
+            carPlayDockButton(icon: "rectangle.split.2x1.fill", tint: Color(red: 0.52, green: 0.36, blue: 0.95), size: btnSize, isActive: selectedTab == 5) {
+                switchTab(5)
             }
-            carPlayDockButton(icon: "music.note", tint: Color(red: 0.96, green: 0.25, blue: 0.36), isActive: selectedTab == 2) {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { selectedTab = 2 }
+            carPlayDockButton(icon: "map.fill", tint: Color(red: 0.20, green: 0.72, blue: 0.45), size: btnSize, isActive: selectedTab == 1) {
+                switchTab(1)
             }
-            carPlayDockButton(icon: "waveform.path.ecg", tint: accent, isActive: selectedTab == 3) {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) { selectedTab = 3 }
+            carPlayDockButton(icon: "music.note", tint: Color(red: 0.96, green: 0.25, blue: 0.36), size: btnSize, isActive: selectedTab == 2) {
+                switchTab(2)
+            }
+            carPlayDockButton(icon: "waveform.path.ecg", tint: accent, size: btnSize, isActive: selectedTab == 3) {
+                switchTab(3)
             }
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 2)
 
-            // Кнопка возврата на сетку CarPlay
             Button {
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                    selectedTab = (selectedTab == 0) ? 4 : 0
-                }
+                switchTab(selectedTab == 0 ? 4 : 0)
             } label: {
                 Image(systemName: selectedTab == 0 ? "slider.horizontal.3" : "square.grid.2x2.fill")
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(.system(size: btnSize * 0.42, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 46, height: 46)
-                    .background(Color.white.opacity(selectedTab == 0 ? 0.12 : 0.22), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .frame(width: btnSize, height: btnSize)
+                    .background(Color.white.opacity(selectedTab == 0 ? 0.12 : 0.22), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(CarPlayPressStyle(haptic: .medium, scale: 0.88))
             .padding(.bottom, 6)
         }
         .frame(maxHeight: .infinity)
-        .padding(.vertical, 8)
+        .padding(.vertical, 4)
         .background(
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(Color.white.opacity(0.07))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .stroke(Color.white.opacity(0.12), lineWidth: 1)
                 )
         )
     }
 
-    private func carPlayDockButton(icon: String, tint: Color, isActive: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 18, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 46, height: 46)
-                .background(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(isActive ? tint : tint.opacity(0.82))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .stroke(isActive ? Color.white.opacity(0.9) : Color.clear, lineWidth: 2)
-                )
+    private func switchTab(_ tab: Int) {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+            selectedTab = tab
         }
-        .buttonStyle(.plain)
     }
 
-    private var carPlayHomeGrid: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 4)
+    private func carPlayDockButton(icon: String, tint: Color, size: CGFloat, isActive: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            ZStack {
+                if isActive {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(tint)
+                        .matchedGeometryEffect(id: "dockActiveBg", in: dockNamespace)
+                } else {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .fill(tint.opacity(0.80))
+                }
+                Image(systemName: icon)
+                    .font(.system(size: size * 0.40, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: size, height: size)
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(isActive ? Color.white.opacity(0.95) : Color.clear, lineWidth: 2)
+            )
+            .shadow(color: isActive ? tint.opacity(0.45) : .clear, radius: 6, y: 2)
+        }
+        .buttonStyle(CarPlayPressStyle(haptic: .light, scale: 0.86))
+    }
+
+    // MARK: - CarPlay Home Grid (4x2)
+
+    private func carPlayHomeGrid(height: CGFloat) -> some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 4)
         let speedText = "\(Int((obd.speedKmh ?? gps.speedKmh).rounded())) км/ч"
         let coolantText = obd.coolant.map { "\(Int($0))°C" } ?? "—"
         let voltText = (obd.voltage ?? obd.adapterVoltage).map { String(format: "%.1fV", $0) } ?? "—"
         let dtcSubtitle = obd.dtcCodes.isEmpty ? "Ошибок: 0" : "Ошибок: \(obd.dtcCodes.count)"
+        let tileIconBox: CGFloat = min(54, max(38, height * 0.14))
 
-        return VStack(spacing: 12) {
-            LazyVGrid(columns: columns, spacing: 12) {
-                carPlayTile(title: "HUD Спидометр", subtitle: "\(speedText) · \(obd.estimatedGear)", icon: "speedometer", color: carPlayOrange) {
+        return VStack(spacing: 10) {
+            LazyVGrid(columns: columns, spacing: 10) {
+                carPlayTile(title: "HUD Спидометр", subtitle: "\(speedText) · \(obd.estimatedGear)", icon: "speedometer", color: carPlayOrange, iconBox: tileIconBox) {
                     showHUD = true
                 }
-                carPlayTile(title: "Навигация", subtitle: activeRoute != nil ? "Маршрут активен" : gps.statusText, icon: "map.fill", color: Color(red: 0.20, green: 0.72, blue: 0.45)) {
-                    selectedTab = 1
+                carPlayTile(title: "Split Экран", subtitle: "Карта + Музыка + OBD", icon: "rectangle.split.2x1.fill", color: Color(red: 0.52, green: 0.36, blue: 0.95), iconBox: tileIconBox) {
+                    switchTab(5)
                 }
-                carPlayTile(title: "Музыка", subtitle: media.provider == .yandexMusic ? "Яндекс Музыка" : media.title, icon: "waveform", color: Color(red: 0.96, green: 0.25, blue: 0.36)) {
-                    selectedTab = 2
+                carPlayTile(title: "Навигация", subtitle: activeRoute != nil ? "Маршрут активен" : gps.statusText, icon: "map.fill", color: Color(red: 0.20, green: 0.72, blue: 0.45), iconBox: tileIconBox) {
+                    switchTab(1)
                 }
-                carPlayTile(title: "Диагностика", subtitle: "\(dtcSubtitle) · \(obd.isConnected ? "LIVE" : (obd.isDemoMode ? "DEMO" : "OFF"))", icon: "engine.combustion.fill", color: carPlayOrange) {
-                    selectedTab = 3
+                carPlayTile(title: "Музыка", subtitle: media.provider == .yandexMusic ? "Яндекс Музыка" : media.title, icon: "waveform", color: Color(red: 0.96, green: 0.25, blue: 0.36), iconBox: tileIconBox) {
+                    switchTab(2)
                 }
-                carPlayTile(title: "Бортсеть & АКБ", subtitle: "\(voltText) · \(obd.isVoltageAlert ? "Тревога!" : "Норма")", icon: "battery.100percent.bolt", color: Color(red: 0.95, green: 0.55, blue: 0.12)) {
-                    selectedTab = 3
+                carPlayTile(title: "Диагностика", subtitle: "\(dtcSubtitle) · \(obd.isConnected ? "LIVE" : (obd.isDemoMode ? "DEMO" : "OFF"))", icon: "engine.combustion.fill", color: carPlayOrange, iconBox: tileIconBox) {
+                    switchTab(3)
                 }
-                carPlayTile(title: "Разгон 0–100", subtitle: obd.zeroToHundredResult.map { String(format: "%.2f с", $0) } ?? (obd.zeroToHundredRunning ? "Замер…" : "Старт"), icon: "timer", color: Color(red: 0.45, green: 0.50, blue: 0.58)) {
+                carPlayTile(title: "Бортсеть & АКБ", subtitle: "\(voltText) · \(obd.isVoltageAlert ? "Тревога!" : "Норма")", icon: "battery.100percent.bolt", color: Color(red: 0.95, green: 0.55, blue: 0.12), iconBox: tileIconBox) {
+                    switchTab(3)
+                }
+                carPlayTile(title: "Разгон 0–100", subtitle: obd.zeroToHundredResult.map { String(format: "%.2f с", $0) } ?? (obd.zeroToHundredRunning ? "Замер…" : "Старт"), icon: "timer", color: Color(red: 0.45, green: 0.50, blue: 0.58), iconBox: tileIconBox) {
                     obd.toggleZeroToHundred()
                 }
-                carPlayTile(title: "Телеметрия M73", subtitle: "ОЖ \(coolantText) · TPS \(obd.throttlePct.map { "\(Int($0))%" } ?? "—")", icon: "thermometer.medium", color: accent) {
-                    selectedTab = 3
-                }
-                carPlayTile(title: "Настройки ТО", subtitle: "\(obd.odometerKm) км", icon: "wrench.and.screwdriver.fill", color: Color(red: 0.32, green: 0.36, blue: 0.42)) {
-                    selectedTab = 4
+                carPlayTile(title: "Настройки ТО", subtitle: "ОЖ \(coolantText) · \(obd.odometerKm) км", icon: "wrench.and.screwdriver.fill", color: Color(red: 0.32, green: 0.36, blue: 0.42), iconBox: tileIconBox) {
+                    switchTab(4)
                 }
             }
             .frame(maxHeight: .infinity)
 
-            // Нижняя строка быстрого управления в стиле CarPlay
-            HStack(spacing: 10) {
+            // Нижняя строка (без переносов на 2 строки на iPhone 14)
+            HStack(spacing: 8) {
                 Button {
-                    withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { obd.toggleDemoMode() }
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) { obd.toggleDemoMode() }
                 } label: {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 5) {
                         Circle()
                             .fill(obd.isDemoMode ? carPlayOrange : .white.opacity(0.35))
-                            .frame(width: 8, height: 8)
-                        Text(obd.isDemoMode ? "DEMO M73 ВКЛ" : "ВКЛЮЧИТЬ DEMO")
+                            .frame(width: 7, height: 7)
+                        Text(obd.isDemoMode ? "DEMO ВКЛ" : "DEMO")
                             .font(.system(size: 11, weight: .bold, design: .rounded))
+                            .lineLimit(1)
                     }
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
                     .background(Color.white.opacity(0.09), in: Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(CarPlayPressStyle(haptic: .medium))
 
-                Spacer()
+                Spacer(minLength: 4)
 
-                ForEach(DriveProfile.allCases, id: \.self) { profile in
-                    let active = obd.activeProfile == profile
-                    Button {
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) { obd.setProfile(profile) }
-                    } label: {
-                        Text(profile.rawValue)
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(active ? .white : .white.opacity(0.65))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
-                            .background(Capsule().fill(active ? carPlayOrange : Color.white.opacity(0.07)))
+                HStack(spacing: 6) {
+                    ForEach(DriveProfile.allCases, id: \.self) { profile in
+                        let active = obd.activeProfile == profile
+                        Button {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.78)) { obd.setProfile(profile) }
+                        } label: {
+                            Text(profile.rawValue)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .foregroundStyle(active ? .white : .white.opacity(0.65))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(active ? carPlayOrange : Color.white.opacity(0.07)))
+                        }
+                        .buttonStyle(CarPlayPressStyle(haptic: .light))
                     }
-                    .buttonStyle(.plain)
                 }
 
-                Spacer()
+                Spacer(minLength: 4)
 
-                Text("ВАЗ 2114 · M73 · \(obd.isConnected ? "LIVE" : (obd.isDemoMode ? "DEMO" : "OFFLINE"))")
+                Text("2114 · M73 · \(obd.isConnected ? "LIVE" : (obd.isDemoMode ? "DEMO" : "OFF"))")
                     .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                     .foregroundStyle(obd.isConnected || obd.isDemoMode ? carPlayOrange : .white.opacity(0.55))
             }
             .padding(.horizontal, 4)
         }
     }
 
-    private func carPlayTile(title: String, subtitle: String, icon: String, color: Color, action: @escaping () -> Void) -> some View {
+    private func carPlayTile(title: String, subtitle: String, icon: String, color: Color, iconBox: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    RoundedRectangle(cornerRadius: iconBox * 0.32, style: .continuous)
                         .fill(color.opacity(0.22))
-                        .frame(width: 58, height: 58)
+                        .frame(width: iconBox, height: iconBox)
                     Image(systemName: icon)
-                        .font(.system(size: 26, weight: .semibold))
+                        .font(.system(size: iconBox * 0.44, weight: .semibold))
                         .foregroundStyle(color)
                 }
                 VStack(spacing: 2) {
                     Text(title)
-                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .minimumScaleFactor(0.75)
                     Text(subtitle)
                         .font(.system(size: 10, weight: .medium, design: .rounded))
                         .foregroundStyle(.white.opacity(0.65))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
+                        .minimumScaleFactor(0.72)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(12)
+            .padding(8)
             .background(
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .fill(Color.white.opacity(0.07))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
                             .stroke(Color.white.opacity(0.11), lineWidth: 1)
                     )
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CarPlayPressStyle(haptic: .medium, scale: 0.93))
+    }
+
+    // MARK: - CarPlay Split Dashboard (Карта + Мини-плеер + OBD)
+
+    private var carPlaySplitDashboard: some View {
+        HStack(spacing: 10) {
+            // Левая часть: живая карта
+            ZStack(alignment: .bottomLeading) {
+                Map(position: $cameraPosition) {
+                    UserAnnotation()
+                    if let route = activeRoute {
+                        MapPolyline(route.polyline)
+                            .stroke(accent, lineWidth: 5)
+                    }
+                }
+                .mapControls {
+                    MapUserLocationButton()
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                )
+
+                Button {
+                    switchTab(1)
+                } label: {
+                    Label("Открыть карту", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Color.black.opacity(0.72), in: Capsule())
+                }
+                .buttonStyle(CarPlayPressStyle())
+                .padding(10)
+            }
+            .frame(maxWidth: .infinity)
+
+            // Правая колонка: OBD + Музыка
+            VStack(spacing: 10) {
+                // Мини-виджет телеметрии
+                Button {
+                    showHUD = true
+                } label: {
+                    HStack(spacing: 14) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(Int((obd.speedKmh ?? gps.speedKmh).rounded()))")
+                                .font(.system(size: 38, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                            Text("км/ч · \(obd.estimatedGear)")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(carPlayOrange)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 6) {
+                            Text("ОЖ \(obd.coolant.map { "\(Int($0))°C" } ?? "—")")
+                                .font(.system(size: 12, weight: .bold, design: .rounded))
+                                .foregroundStyle(obd.isOverheating ? .red : .white)
+                            Text(obd.rpm.map { "\(Int($0)) RPM" } ?? "— RPM")
+                                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.75))
+                            Text((obd.voltage ?? obd.adapterVoltage).map { String(format: "%.1fV", $0) } ?? "— V")
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(obd.isVoltageAlert ? .red : .green)
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(
+                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                            .fill(Color.white.opacity(0.08))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                            )
+                    )
+                }
+                .buttonStyle(CarPlayPressStyle(haptic: .medium))
+
+                // Мини-виджет музыки
+                VStack(spacing: 10) {
+                    HStack(spacing: 10) {
+                        if let art = media.artwork {
+                            Image(uiImage: art)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 44, height: 44)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        } else {
+                            Image(systemName: "music.note")
+                                .font(.system(size: 20, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(Color(red: 0.96, green: 0.25, blue: 0.36).opacity(0.35), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(media.title)
+                                .font(.system(size: 13, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            Text(media.artist)
+                                .font(.system(size: 11, weight: .medium, design: .rounded))
+                                .foregroundStyle(.white.opacity(0.65))
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                    }
+
+                    HStack(spacing: 24) {
+                        Button { media.previousTrack() } label: {
+                            Image(systemName: "backward.fill")
+                                .font(.system(size: 18))
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(CarPlayPressStyle())
+
+                        Button { media.togglePlayPause() } label: {
+                            Image(systemName: media.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                .font(.system(size: 38))
+                                .foregroundStyle(accent)
+                        }
+                        .buttonStyle(CarPlayPressStyle(haptic: .medium))
+
+                        Button { media.nextTrack() } label: {
+                            Image(systemName: "forward.fill")
+                                .font(.system(size: 18))
+                                .foregroundStyle(.white)
+                        }
+                        .buttonStyle(CarPlayPressStyle())
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .fill(Color.white.opacity(0.08))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                        )
+                )
+            }
+            .frame(width: 260)
+        }
     }
 
     // MARK: - Top Bar (Portrait)
@@ -500,11 +700,10 @@ struct DashboardView: View {
         }.frame(maxWidth: .infinity)
     }
 
-    // MARK: - In-App Maps (поиск, метки и маршруты полностью внутри приложения)
+    // MARK: - In-App Maps
 
     private var maps: some View {
-        VStack(spacing: 10) {
-            // Строка поиска внутри приложения
+        VStack(spacing: 8) {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass")
@@ -525,7 +724,7 @@ struct DashboardView: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .padding(.vertical, 9)
+                .padding(.vertical, 8)
                 .flatCard(cornerRadius: 14)
 
                 Button {
@@ -533,20 +732,19 @@ struct DashboardView: View {
                 } label: {
                     if isSearchingMap {
                         ProgressView()
-                            .frame(width: 40, height: 36)
+                            .frame(width: 40, height: 34)
                     } else {
                         Image(systemName: "arrow.right")
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 40, height: 36)
+                            .frame(width: 40, height: 34)
                             .background(accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(CarPlayPressStyle())
                 .disabled(searchQuery.trimmingCharacters(in: .whitespaces).isEmpty || isSearchingMap)
             }
 
-            // Быстрый поиск по категориям прямо внутри карты
             HStack(spacing: 8) {
                 mapQuickButton("АЗС", icon: "fuelpump.fill", query: "АЗС")
                 mapQuickButton("Мойка", icon: "drop.fill", query: "Автомойка")
@@ -561,10 +759,10 @@ struct DashboardView: View {
                         Label("Сброс", systemImage: "xmark")
                             .font(.system(size: 11, weight: .semibold))
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
+                            .padding(.vertical, 8)
                             .flatCard(cornerRadius: 14)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(CarPlayPressStyle())
                 }
             }
 
@@ -575,7 +773,6 @@ struct DashboardView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            // Карта с метками и маршрутом
             ZStack(alignment: .bottom) {
                 Map(position: $cameraPosition, selection: $selectedPlace) {
                     UserAnnotation()
@@ -596,13 +793,12 @@ struct DashboardView: View {
                     MapCompass()
                     MapScaleView()
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
                         .stroke(Color.primary.opacity(0.08), lineWidth: 1)
                 )
 
-                // Нижняя карточка выбранной точки или активного маршрута
                 if let place = selectedPlace {
                     inAppRouteCard(for: place)
                         .padding(10)
@@ -630,9 +826,9 @@ struct DashboardView: View {
                     .padding(10)
                 }
             }
-            .padding(.bottom, 10)
+            .padding(.bottom, 6)
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 10)
     }
 
     private func inAppRouteCard(for place: MKMapItem) -> some View {
@@ -659,7 +855,7 @@ struct DashboardView: View {
                     .padding(.vertical, 8)
                     .background(accent, in: Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(CarPlayPressStyle())
         }
         .padding(12)
         .flatCard(cornerRadius: 16)
@@ -673,10 +869,10 @@ struct DashboardView: View {
             Label(title, systemImage: icon)
                 .font(.system(size: 11, weight: .semibold))
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
+                .padding(.vertical, 8)
                 .flatCard(cornerRadius: 14)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CarPlayPressStyle())
     }
 
     private func performMapSearch(query: String) {
@@ -741,48 +937,158 @@ struct DashboardView: View {
         }
     }
 
-    // MARK: - Media
+    // MARK: - Media (исправлена тёмная тема и вёрстка на iPhone 14 landscape)
 
-    private var mediaView: some View {
+    private func mediaView(isLandscape: Bool) -> some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
-                pageHeading("Медиасистема", subtitle: media.authStatusText)
-                Picker("Источник", selection: $media.provider) {
-                    ForEach(MediaPlayerManager.SourceProvider.allCases) { p in Text(p.rawValue).tag(p) }
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: media.provider) { _, _ in media.syncNowPlaying() }
-
-                VStack(spacing: 16) {
-                    if let art = media.artwork {
-                        Image(uiImage: art).resizable().aspectRatio(contentMode: .fill).frame(width: 112, height: 112).clipShape(RoundedRectangle(cornerRadius: 20))
-                    } else {
-                        Image(systemName: media.provider == .yandexMusic ? "waveform.circle.fill" : "music.note").font(.system(size: 62)).foregroundStyle(accent)
-                    }
-                    VStack(spacing: 4) {
-                        Text(media.title).font(.system(size: 17, weight: .bold))
-                        Text(media.artist).font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                    }
-                    if media.provider == .yandexMusic {
-                        HStack(spacing: 10) {
-                            Button { media.openYandexMusic() } label: {
-                                Label("Моя волна", systemImage: "play.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
-                                    .padding(.horizontal, 16).padding(.vertical, 11).background(accent, in: Capsule())
-                            }
-                            Button { media.openYandexMusic(path: "chart") } label: {
-                                Text("Чарты").font(.system(size: 12, weight: .semibold)).padding(.horizontal, 16).padding(.vertical, 11).flatCard(cornerRadius: 999)
+            VStack(alignment: .leading, spacing: isLandscape ? 10 : 14) {
+                if isLandscape {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Медиасистема")
+                                .font(.system(size: 20, weight: .bold, design: .rounded))
+                                .foregroundStyle(.white)
+                            Text(media.authStatusText)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white.opacity(0.65))
+                        }
+                        Spacer()
+                        Picker("Источник", selection: $media.provider) {
+                            ForEach(MediaPlayerManager.SourceProvider.allCases) { p in
+                                Text(p.rawValue).tag(p)
                             }
                         }
-                    } else {
-                        HStack(spacing: 24) {
-                            Button { media.previousTrack() } label: { Image(systemName: "backward.fill").font(.system(size: 20)) }
-                            Button { media.togglePlayPause() } label: { Image(systemName: media.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 52)).foregroundStyle(accent) }
-                            Button { media.nextTrack() } label: { Image(systemName: "forward.fill").font(.system(size: 20)) }
-                        }.buttonStyle(.plain)
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 280)
+                        .onChange(of: media.provider) { _, _ in media.syncNowPlaying() }
                     }
+
+                    HStack(spacing: 24) {
+                        if let art = media.artwork {
+                            Image(uiImage: art)
+                                .resizable()
+                                .aspectRatio(contentMode: .fill)
+                                .frame(width: 118, height: 118)
+                                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        } else {
+                            Image(systemName: media.provider == .yandexMusic ? "waveform.circle.fill" : "music.note")
+                                .font(.system(size: 56))
+                                .foregroundStyle(accent)
+                                .frame(width: 118, height: 118)
+                                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        }
+
+                        VStack(alignment: .leading, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(media.title)
+                                    .font(.system(size: 19, weight: .bold, design: .rounded))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                Text(media.artist)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(.white.opacity(0.68))
+                                    .lineLimit(1)
+                            }
+
+                            if media.provider == .yandexMusic {
+                                HStack(spacing: 10) {
+                                    Button { media.openYandexMusic() } label: {
+                                        Label("Моя волна", systemImage: "play.fill")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 18)
+                                            .padding(.vertical, 10)
+                                            .background(accent, in: Capsule())
+                                    }
+                                    .buttonStyle(CarPlayPressStyle(haptic: .medium))
+
+                                    Button { media.openYandexMusic(path: "chart") } label: {
+                                        Text("Чарты")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .padding(.horizontal, 18)
+                                            .padding(.vertical, 10)
+                                            .background(Color.white.opacity(0.12), in: Capsule())
+                                    }
+                                    .buttonStyle(CarPlayPressStyle())
+                                }
+                            } else {
+                                HStack(spacing: 28) {
+                                    Button { media.previousTrack() } label: {
+                                        Image(systemName: "backward.fill")
+                                            .font(.system(size: 22))
+                                            .foregroundStyle(.white)
+                                    }
+                                    .buttonStyle(CarPlayPressStyle())
+
+                                    Button { media.togglePlayPause() } label: {
+                                        Image(systemName: media.isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                                            .font(.system(size: 52))
+                                            .foregroundStyle(accent)
+                                    }
+                                    .buttonStyle(CarPlayPressStyle(haptic: .medium))
+
+                                    Button { media.nextTrack() } label: {
+                                        Image(systemName: "forward.fill")
+                                            .font(.system(size: 22))
+                                            .foregroundStyle(.white)
+                                    }
+                                    .buttonStyle(CarPlayPressStyle())
+                                }
+                            }
+                        }
+                        Spacer()
+                    }
+                    .padding(22)
+                    .background(
+                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                            .fill(Color.white.opacity(0.07))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                    .stroke(Color.white.opacity(0.12), lineWidth: 1)
+                            )
+                    )
+                } else {
+                    pageHeading("Медиасистема", subtitle: media.authStatusText)
+                    Picker("Источник", selection: $media.provider) {
+                        ForEach(MediaPlayerManager.SourceProvider.allCases) { p in Text(p.rawValue).tag(p) }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: media.provider) { _, _ in media.syncNowPlaying() }
+
+                    VStack(spacing: 16) {
+                        if let art = media.artwork {
+                            Image(uiImage: art).resizable().aspectRatio(contentMode: .fill).frame(width: 112, height: 112).clipShape(RoundedRectangle(cornerRadius: 20))
+                        } else {
+                            Image(systemName: media.provider == .yandexMusic ? "waveform.circle.fill" : "music.note").font(.system(size: 62)).foregroundStyle(accent)
+                        }
+                        VStack(spacing: 4) {
+                            Text(media.title).font(.system(size: 17, weight: .bold))
+                            Text(media.artist).font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        }
+                        if media.provider == .yandexMusic {
+                            HStack(spacing: 10) {
+                                Button { media.openYandexMusic() } label: {
+                                    Label("Моя волна", systemImage: "play.fill").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white)
+                                        .padding(.horizontal, 16).padding(.vertical, 11).background(accent, in: Capsule())
+                                }
+                                Button { media.openYandexMusic(path: "chart") } label: {
+                                    Text("Чарты").font(.system(size: 12, weight: .semibold)).padding(.horizontal, 16).padding(.vertical, 11).flatCard(cornerRadius: 999)
+                                }
+                            }
+                        } else {
+                            HStack(spacing: 24) {
+                                Button { media.previousTrack() } label: { Image(systemName: "backward.fill").font(.system(size: 20)) }
+                                Button { media.togglePlayPause() } label: { Image(systemName: media.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 52)).foregroundStyle(accent) }
+                                Button { media.nextTrack() } label: { Image(systemName: "forward.fill").font(.system(size: 20)) }
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                    .frame(maxWidth: .infinity).padding(24).flatCard(cornerRadius: 24)
                 }
-                .frame(maxWidth: .infinity).padding(24).flatCard(cornerRadius: 24)
-            }.padding(.horizontal, 16).padding(.bottom, 24)
+            }
+            .padding(.horizontal, isLandscape ? 12 : 16)
+            .padding(.bottom, isLandscape ? 10 : 24)
         }
     }
 
@@ -793,7 +1099,7 @@ struct DashboardView: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     pageHeading("Диагностика", subtitle: "OBD-II · 15+ датчиков · Тест АКБ")
-                    Button { showConsole = true } label: { Image(systemName: "terminal").padding(10).flatCard(cornerRadius: 12) }.buttonStyle(.plain)
+                    Button { showConsole = true } label: { Image(systemName: "terminal").padding(10).flatCard(cornerRadius: 12) }.buttonStyle(CarPlayPressStyle())
                 }
 
                 vehicleCard
@@ -869,7 +1175,7 @@ struct DashboardView: View {
                         }
                     }
                 }.padding(16).flatCard(cornerRadius: 22)
-            }.padding(.horizontal, 16).padding(.bottom, 24)
+            }.padding(.horizontal, 14).padding(.bottom, 24)
         }
     }
 
@@ -878,7 +1184,7 @@ struct DashboardView: View {
     private var settings: some View {
         ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
-                pageHeading("Настройки и ТО", subtitle: "VAZ DRIVE · v1.6")
+                pageHeading("Настройки и ТО", subtitle: "VAZ DRIVE · v1.7")
                 VStack(spacing: 0) {
                     settingRow("Демо-режим", detail: obd.isDemoMode ? "Включён (эмуляция M73)" : "Выключен", icon: "sparkles") { obd.toggleDemoMode() }
                     Divider()
@@ -910,7 +1216,7 @@ struct DashboardView: View {
                         }
                     }
                 }.padding(16).flatCard(cornerRadius: 22)
-            }.padding(.horizontal, 16).padding(.bottom, 24)
+            }.padding(.horizontal, 14).padding(.bottom, 24)
         }
     }
 
