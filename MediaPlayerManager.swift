@@ -27,10 +27,11 @@ final class MediaPlayerManager: ObservableObject {
     }
 
     deinit {
-        if isObserving {
-            player.endGeneratingPlaybackNotifications()
-            NotificationCenter.default.removeObserver(self)
-        }
+        // NotificationCenter selector-наблюдатели автоматически снимаются при деаллокации в iOS 9+,
+        // но явное удаление — хорошая практика. MPMusicPlayerController.systemMusicPlayer — синглтон;
+        // его endGeneratingPlaybackNotifications() MainActor-isolated, поэтому из nonisolated deinit
+        // не вызываем (в Swift 6 это ошибка компиляции).
+        NotificationCenter.default.removeObserver(self)
     }
 
     func openYandexMusic(path: String = "") {
@@ -110,6 +111,7 @@ final class MediaPlayerManager: ObservableObject {
             title = "Яндекс Музыка"
             artist = "Откройте приложение или Мою волну"
             artwork = nil
+            isPlaying = false   // FIX: не тащим isPlaying от Apple Music
             return
         }
         isPlaying = (player.playbackState == .playing)
