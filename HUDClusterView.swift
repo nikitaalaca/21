@@ -1,14 +1,18 @@
 import SwiftUI
+import CoreMotion
+import QuartzCore
 
 /// Полноценный цифровой HUD / щиток приборов VAZ DRIVE v7 в стиле спортивной приборной панели:
 /// - Левая шкала: скорость 0–220 км/ч (OBD 010D) с делениями, оранжевым прогрессом и запасом хода.
 /// - Центр: силуэт авто вид сверху с реальными показателями ЭБУ (ОЖ, бортсеть, дроссель, MAP) и GPS-скоростью.
 /// - Правая шкала: тахометр 0–8 ×1000 RPM с красной зоной 6–8, крупной передачей, активным профилем и температурой ОЖ.
 /// - Поддержка зеркального режима для проекции на лобовое стекло и переключения DEMO прямо с экрана HUD.
+/// - 3D-параллакс от гироскопа + эффект временного искажения (ghost trail + motion smear) при движении дуг и стрелок.
 struct HUDClusterView: View {
     @EnvironmentObject private var obd: BluetoothOBDManager
     @EnvironmentObject private var gps: GPSLocationManager
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var gyro = HUDGyroTiltManager()
     @State private var mirrored = false
 
     private let bg = Color(red: 0.04, green: 0.045, blue: 0.055)
@@ -23,28 +27,36 @@ struct HUDClusterView: View {
                 bg.ignoresSafeArea()
                 HUDTopographicBackground()
                     .opacity(0.22)
+                    .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 0.32)
                     .ignoresSafeArea()
 
                 VStack(spacing: isLandscape ? 8 : 14) {
                     topHeader
                         .padding(.horizontal, 18)
                         .padding(.top, isLandscape ? 8 : 12)
+                        .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 0.55)
 
                     if isLandscape {
                         HStack(alignment: .center, spacing: 14) {
                             speedGauge(size: min(geo.size.height * 0.72, geo.size.width * 0.31))
+                                .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 1.0)
                             centerCarTelemetry(compact: true)
                                 .frame(maxWidth: geo.size.width * 0.28)
+                                .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 1.35)
                             rpmGauge(size: min(geo.size.height * 0.72, geo.size.width * 0.31))
+                                .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 1.0)
                         }
                         .padding(.horizontal, 16)
                     } else {
                         VStack(spacing: 14) {
                             HStack(spacing: 12) {
                                 speedGauge(size: min(geo.size.width * 0.44, 190))
+                                    .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 1.0)
                                 rpmGauge(size: min(geo.size.width * 0.44, 190))
+                                    .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 1.0)
                             }
                             centerCarTelemetry(compact: false)
+                                .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 1.35)
                         }
                         .padding(.horizontal, 14)
                     }
@@ -52,6 +64,7 @@ struct HUDClusterView: View {
                     bottomStatusStrip
                         .padding(.horizontal, 18)
                         .padding(.bottom, isLandscape ? 8 : 14)
+                        .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 0.55)
                 }
                 .scaleEffect(x: mirrored ? -1 : 1, y: 1)
             }
@@ -59,6 +72,10 @@ struct HUDClusterView: View {
         .preferredColorScheme(.dark)
         .onAppear {
             gps.requestAndStart()
+            gyro.start()
+        }
+        .onDisappear {
+            gyro.stop()
         }
     }
 
@@ -140,15 +157,17 @@ struct HUDClusterView: View {
                 .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: size * 0.085, lineCap: .butt))
                 .rotationEffect(.degrees(135))
 
-            // Active orange arc
-            Circle()
-                .trim(from: 0.0, to: 0.75 * progress)
-                .stroke(orange, style: StrokeStyle(lineWidth: size * 0.085, lineCap: .butt))
-                .rotationEffect(.degrees(135))
-                .animation(.easeOut(duration: 0.18), value: progress)
+            // Temporal active arc + trailing needle indicator (ghost trail & distortion)
+            TemporalGaugeArcAndNeedle(
+                progress: progress,
+                size: size,
+                color: orange,
+                lineWidth: size * 0.085
+            )
 
             // Ticks 0...220
             GaugeTicksView(steps: 44, majorEvery: 4, labels: stride(from: 0, through: 220, by: 20).map { "\($0)" }, size: size, redlineFrom: nil)
+                .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 0.28)
 
             VStack(spacing: 2) {
                 Text("\(Int(speed.rounded()))")
@@ -169,6 +188,7 @@ struct HUDClusterView: View {
                 }
                 .padding(.top, size * 0.07)
             }
+            .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 0.48)
         }
         .frame(width: size, height: size)
     }
@@ -187,12 +207,13 @@ struct HUDClusterView: View {
                 .stroke(Color.white.opacity(0.12), style: StrokeStyle(lineWidth: size * 0.085, lineCap: .butt))
                 .rotationEffect(.degrees(135))
 
-            // Active orange/red arc
-            Circle()
-                .trim(from: 0.0, to: 0.75 * progress)
-                .stroke(rpmVal >= 6000 ? redline : orange, style: StrokeStyle(lineWidth: size * 0.085, lineCap: .butt))
-                .rotationEffect(.degrees(135))
-                .animation(.easeOut(duration: 0.16), value: progress)
+            // Temporal active arc + trailing needle indicator (ghost trail & distortion)
+            TemporalGaugeArcAndNeedle(
+                progress: progress,
+                size: size,
+                color: rpmVal >= 6000 ? redline : orange,
+                lineWidth: size * 0.085
+            )
 
             // Redline accent band (6..8)
             Circle()
@@ -202,6 +223,7 @@ struct HUDClusterView: View {
 
             // Ticks 0...8
             GaugeTicksView(steps: 40, majorEvery: 5, labels: (0...8).map { "\($0)" }, size: size, redlineFrom: 30)
+                .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 0.28)
 
             VStack(spacing: 2) {
                 Text(obd.estimatedGear)
@@ -221,6 +243,7 @@ struct HUDClusterView: View {
                 }
                 .padding(.top, size * 0.07)
             }
+            .hudParallax(pitch: gyro.pitch, roll: gyro.roll, depth: 0.48)
         }
         .frame(width: size, height: size)
     }
@@ -323,6 +346,210 @@ struct HUDClusterView: View {
                 .font(.system(size: 11, weight: .semibold, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.65))
+        }
+    }
+}
+
+// MARK: - Gyroscope 3D Parallax Manager
+
+@MainActor
+private final class HUDGyroTiltManager: ObservableObject {
+    @Published private(set) var pitch: Double = 0
+    @Published private(set) var roll: Double = 0
+
+    private let motionManager = CMMotionManager()
+    private var targetPitch: Double = 0
+    private var targetRoll: Double = 0
+    private var displayLink: CADisplayLink?
+    private var linkTarget: DisplayLinkProxy?
+    private var lastTick: CFTimeInterval?
+
+    func start(updateInterval: TimeInterval = 1.0 / 60.0) {
+        guard displayLink == nil, motionManager.isDeviceMotionAvailable else { return }
+
+        motionManager.deviceMotionUpdateInterval = updateInterval
+        motionManager.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
+            guard let self, let att = data?.attitude else { return }
+            let limit = 0.24
+            self.targetPitch = min(limit, max(-limit, att.pitch))
+            self.targetRoll = min(limit, max(-limit, att.roll))
+        }
+
+        let proxy = DisplayLinkProxy { [weak self] timestamp in
+            self?.step(timestamp: timestamp)
+        }
+        linkTarget = proxy
+
+        let link = CADisplayLink(target: proxy, selector: #selector(DisplayLinkProxy.handle(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+        lastTick = nil
+    }
+
+    func stop() {
+        motionManager.stopDeviceMotionUpdates()
+        displayLink?.invalidate()
+        displayLink = nil
+        linkTarget = nil
+        lastTick = nil
+    }
+
+    private func step(timestamp: CFTimeInterval) {
+        let dt: Double
+        if let prev = lastTick {
+            dt = min(0.05, max(1.0 / 120.0, timestamp - prev))
+        } else {
+            dt = 1.0 / 60.0
+        }
+        lastTick = timestamp
+
+        let alpha = 1.0 - exp(-dt * 9.0)
+        let nextPitch = pitch + (targetPitch - pitch) * alpha
+        let nextRoll = roll + (targetRoll - roll) * alpha
+
+        if abs(nextPitch - pitch) > 0.0004 || abs(nextRoll - roll) > 0.0004 {
+            pitch = nextPitch
+            roll = nextRoll
+        }
+    }
+
+    private final class DisplayLinkProxy: NSObject {
+        private let callback: (CFTimeInterval) -> Void
+        init(callback: @escaping (CFTimeInterval) -> Void) {
+            self.callback = callback
+        }
+        @objc func handle(_ link: CADisplayLink) {
+            callback(link.timestamp)
+        }
+    }
+}
+
+private struct HUDParallaxModifier: ViewModifier {
+    let pitch: Double
+    let roll: Double
+    let depth: Double
+
+    func body(content: Content) -> some View {
+        content
+            .offset(
+                x: CGFloat(roll * 20.0 * depth),
+                y: CGFloat(-pitch * 14.0 * depth)
+            )
+            .rotation3DEffect(
+                .radians(pitch * 0.28 * depth),
+                axis: (x: 1, y: 0, z: 0),
+                perspective: 0.72
+            )
+            .rotation3DEffect(
+                .radians(roll * 0.36 * depth),
+                axis: (x: 0, y: 1, z: 0),
+                perspective: 0.72
+            )
+    }
+}
+
+private extension View {
+    func hudParallax(pitch: Double, roll: Double, depth: Double) -> some View {
+        modifier(HUDParallaxModifier(pitch: pitch, roll: roll, depth: depth))
+    }
+}
+
+// MARK: - Temporal Distortion Arc & Needle (Ghost Trail + Velocity Smear)
+
+private struct TemporalGaugeArcAndNeedle: View {
+    let progress: Double
+    let size: CGFloat
+    let color: Color
+    let lineWidth: CGFloat
+
+    @State private var displayedProgress: Double = 0
+    @State private var trailProgress: [Double] = []
+    @State private var velocity: Double = 0
+    @State private var lastTimestamp: CFTimeInterval?
+
+    private let trailCount = 5
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: false)) { context in
+            let now = context.date.timeIntervalSinceReferenceDate
+            let clamped = max(0, min(1, displayedProgress))
+            let velIntensity = min(1.0, abs(velocity) * 2.4)
+            let stretch = 1.0 + min(0.18, abs(velocity) * 0.35)
+
+            ZStack {
+                // Призрачные следы дуги и указателя (эффект временного искажения)
+                ForEach(Array(trailProgress.enumerated()), id: \.offset) { idx, past in
+                    let p = max(0, min(1, past))
+                    let factor = Double(idx + 1) / Double(trailCount + 1)
+                    let angle = 135.0 + 270.0 * p
+
+                    Circle()
+                        .trim(from: max(0, 0.75 * p - 0.06 * velIntensity), to: 0.75 * p)
+                        .stroke(
+                            color.opacity(0.28 * factor * velIntensity),
+                            style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt)
+                        )
+                        .rotationEffect(.degrees(135))
+                        .blur(radius: CGFloat(trailCount - idx) * 1.15)
+
+                    Capsule()
+                        .fill(color.opacity(0.32 * factor * velIntensity))
+                        .frame(width: max(2.5, size * 0.016), height: size * 0.115)
+                        .offset(y: -size * 0.49)
+                        .rotationEffect(.degrees(angle + 90))
+                        .blur(radius: CGFloat(trailCount - idx) * 0.9)
+                }
+
+                // Основная активная дуга
+                Circle()
+                    .trim(from: 0.0, to: 0.75 * clamped)
+                    .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .butt))
+                    .rotationEffect(.degrees(135))
+
+                // Основная метка-стрелка с лёгким кинетическим растяжением
+                let mainAngle = 135.0 + 270.0 * clamped
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: max(2.5, size * 0.016), height: size * 0.115)
+                    .scaleEffect(x: stretch, y: 1.0)
+                    .shadow(color: color.opacity(0.75), radius: 4 + CGFloat(velIntensity * 6))
+                    .offset(y: -size * 0.49)
+                    .rotationEffect(.degrees(mainAngle + 90))
+            }
+            .onChange(of: context.date) { _, _ in
+                advance(now: now)
+            }
+        }
+        .onAppear {
+            let p = max(0, min(1, progress))
+            displayedProgress = p
+            trailProgress = Array(repeating: p, count: trailCount)
+        }
+    }
+
+    private func advance(now: CFTimeInterval) {
+        let dt: Double
+        if let prev = lastTimestamp {
+            dt = min(0.05, max(1.0 / 120.0, now - prev))
+        } else {
+            dt = 1.0 / 60.0
+        }
+        lastTimestamp = now
+
+        let target = max(0, min(1, progress))
+        let delta = target - displayedProgress
+        let followAlpha = 1.0 - exp(-dt * 18.0)
+        let step = delta * followAlpha
+
+        let instantVel = dt > 0 ? (step / dt) : 0
+        let velAlpha = 1.0 - exp(-dt * 10.0)
+        velocity += (instantVel - velocity) * velAlpha
+
+        displayedProgress += step
+        trailProgress.append(displayedProgress)
+        if trailProgress.count > trailCount {
+            trailProgress.removeFirst()
         }
     }
 }
