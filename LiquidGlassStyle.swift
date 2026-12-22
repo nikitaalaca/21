@@ -1,9 +1,6 @@
 import SwiftUI
 
-/// Дизайн-система VAZ DRIVE v6 (Pure Liquid Glass Dock):
-/// - Все карточки, кнопки и плитки — чистый плоский стиль Apple с тонкими границами.
-/// - Нижний док (`LiquidGlassDock`) — настоящий прозрачный Liquid Glass на iOS 26+
-///   без непрозрачных подложек, чтобы сквозь стекло работало оптическое преломление.
+/// Дизайн-система VAZ DRIVE v6 (Pure Liquid Glass Dock).
 struct FlatCardStyle: ViewModifier {
     var cornerRadius: CGFloat = 20
     @Environment(\.colorScheme) private var scheme
@@ -47,7 +44,6 @@ struct LiquidGlassDockSurface: ViewModifier {
 }
 
 struct LiquidGlassActiveTabCapsule: ViewModifier {
-    @Namespace private var fallbackNamespace
     var isActive: Bool
     var namespace: Namespace.ID
     var accent: Color = Color(red: 0.0, green: 0.48, blue: 1.0)
