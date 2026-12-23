@@ -15,8 +15,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nikitaalaca.vazdrive
         PRODUCT_NAME: VAZ_DRIVE
-        MARKETING_VERSION: "2.1"
-        CURRENT_PROJECT_VERSION: "24"
+        MARKETING_VERSION: "2.2"
+        CURRENT_PROJECT_VERSION: "25"
         SWIFT_VERSION: 5.0
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
@@ -24,6 +24,7 @@ targets:
         INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: "Подключение к BLE OBD-II адаптеру для чтения параметров автомобиля."
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "Отображение текущего положения автомобиля и сверка скорости по GPS."
         INFOPLIST_KEY_NSAppleMusicUsageDescription: "Управление воспроизведением музыки и отображение текущего трека."
+        INFOPLIST_KEY_NSCameraUsageDescription: "Использование вспышки камеры в качестве фонарика для осмотра автомобиля."
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIUserInterfaceStyle: Light
         INFOPLIST_KEY_LSApplicationQueriesSchemes_0: yandexmusic

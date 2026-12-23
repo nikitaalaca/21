@@ -44,7 +44,6 @@ struct DashboardView: View {
     @State private var activeRoute: MKRoute?
     @State private var isSearchingMap = false
     @State private var mapErrorText: String?
-    @State private var yandexRecenterTrigger = 0
 
     // 10+ новых практичных функций
     @AppStorage("vazdrive.parkingLat") private var parkingLat: Double = 0
