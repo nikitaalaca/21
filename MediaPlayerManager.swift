@@ -18,6 +18,9 @@ final class MediaPlayerManager: ObservableObject {
     @Published var artwork: UIImage?
     @Published var authStatusText = "Внешнее приложение (URL-схема)"
     @Published var isAuthorized = false
+    @Published var currentTimeSec: Double = 0
+    @Published var durationSec: Double = 1
+    private var progressTimer: Timer?
 
     private let player = MPMusicPlayerController.systemMusicPlayer
     private var isObserving = false
@@ -118,12 +121,20 @@ final class MediaPlayerManager: ObservableObject {
         if let item = player.nowPlayingItem {
             title = item.title ?? "Без названия"
             artist = item.artist ?? "Неизвестный исполнитель"
-            artwork = item.artwork?.image(at: CGSize(width: 240, height: 240))
+            artwork = item.artwork?.image(at: CGSize(width: 600, height: 600))
+            durationSec = max(1, item.playbackDuration)
+            currentTimeSec = player.currentPlaybackTime
         } else {
             title = isAuthorized ? "Музыка не выбрана" : "Нет доступа к медиатеке"
             artist = isAuthorized ? "Запустите трек в Apple Music" : "Нажмите «Разрешить доступ»"
             artwork = nil
         }
+    }
+
+    func seek(to seconds: Double) {
+        guard provider == .systemMusic else { return }
+        player.currentPlaybackTime = max(0, min(seconds, durationSec))
+        currentTimeSec = player.currentPlaybackTime
     }
 
     func togglePlayPause() {

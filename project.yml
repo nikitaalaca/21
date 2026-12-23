@@ -15,8 +15,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nikitaalaca.vazdrive
         PRODUCT_NAME: VAZ_DRIVE
-        MARKETING_VERSION: "1.6"
-        CURRENT_PROJECT_VERSION: "19"
+        MARKETING_VERSION: "1.9"
+        CURRENT_PROJECT_VERSION: "22"
         SWIFT_VERSION: 5.0
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
@@ -31,4 +31,5 @@ targets:
         INFOPLIST_KEY_LSApplicationQueriesSchemes_2: yandexnavi
         INFOPLIST_KEY_LSApplicationQueriesSchemes_3: dgis
         INFOPLIST_KEY_LSApplicationQueriesSchemes_4: maps
+        INFOPLIST_KEY_LSApplicationQueriesSchemes_5: comgooglemaps
         CODE_SIGNING_ALLOWED: NO
