@@ -126,6 +126,8 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
     @Published var zeroToHundredRunning: Bool = false
     @Published var zeroToHundredResult: Double? = nil
     private var zeroToHundredStart: Date? = nil
+    private var didInitELM = false
+    private var lastConnectedPeripheral: CBPeripheral?
 
     var runTimeSec: Int? { runtimeSec }
 
@@ -499,6 +501,7 @@ final class BluetoothOBDManager: NSObject, ObservableObject {
         connectedPeripheral = nil
         writeChar = nil
         notifyChar = nil
+        didInitELM = false
         isConnected = false
         statusText = "Отключено"
     }
@@ -1010,9 +1013,10 @@ extension BluetoothOBDManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        isConnected = true
+        didInitELM = false
+        lastConnectedPeripheral = peripheral
         connectedName = peripheral.name ?? "ELM327 BLE"
-        statusText = "OBD LIVE"
+        statusText = "Поиск сервисов ELM327..."
         peripheral.discoverServices(nil)
     }
 
@@ -1022,12 +1026,20 @@ extension BluetoothOBDManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        didInitELM = false
         isConnected = false
         writeChar = nil
         notifyChar = nil
         pendingCommand = nil
         pollTimer?.invalidate()
         statusText = "Связь потеряна"
+        if autoReconnect, let last = lastConnectedPeripheral, last.identifier == peripheral.identifier {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let self, self.autoReconnect, !self.isConnected, self.central.state == .poweredOn else { return }
+                self.statusText = "Переподключение..."
+                self.central.connect(last, options: nil)
+            }
+        }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
@@ -1040,20 +1052,26 @@ extension BluetoothOBDManager: CBCentralManagerDelegate, CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard let chars = service.characteristics else { return }
         for c in chars {
+            let uuid = c.uuid.uuidString.uppercased()
             if c.properties.contains(.notify) || c.properties.contains(.indicate) {
-                notifyChar = c
-                peripheral.setNotifyValue(true, for: c)
+                if notifyChar == nil || uuid.contains("FFF1") || uuid.contains("FFE1") || uuid.contains("AE02") || uuid.contains("2AF0") {
+                    notifyChar = c
+                    peripheral.setNotifyValue(true, for: c)
+                }
             }
             if c.properties.contains(.write) || c.properties.contains(.writeWithoutResponse) {
-                // Предпочитаем характеристики серийного моста ELM327 BLE (FFF2 / AE01 / 2AF1)
-                let uuid = c.uuid.uuidString.uppercased()
-                if writeChar == nil || uuid.contains("FFF2") || uuid.contains("AE01") || uuid.contains("2AF1") {
+                if writeChar == nil || uuid.contains("FFF2") || uuid.contains("FFE1") || uuid.contains("AE01") || uuid.contains("2AF1") {
                     writeChar = c
                 }
             }
         }
-        if writeChar != nil {
-            beginELMInitSequence()
+        if writeChar != nil && notifyChar != nil && !didInitELM {
+            didInitELM = true
+            isConnected = true
+            statusText = "Инициализация ELM327..."
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.beginELMInitSequence()
+            }
         }
     }
 

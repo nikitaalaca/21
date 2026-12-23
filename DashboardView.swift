@@ -32,6 +32,7 @@ struct DashboardView: View {
     @State private var showSafety = false
     @State private var showHUD = false
     @State private var showConsole = false
+    @State private var showDevicePicker = false
     @State private var customCommand = "ATRV"
     @Namespace private var dockNamespace
 
@@ -75,6 +76,44 @@ struct DashboardView: View {
             HUDClusterView().environmentObject(obd).environmentObject(gps)
         }
         .sheet(isPresented: $showConsole) { consoleSheet }
+        .sheet(isPresented: $showDevicePicker) {
+            NavigationStack {
+                List {
+                    if obd.devices.isEmpty {
+                        HStack(spacing: 10) {
+                            if obd.isScanning { ProgressView() }
+                            Text(obd.isScanning ? "Поиск ELM327 BLE..." : "Адаптеры не найдены. Убедитесь, что это BLE (4.0), а не Bluetooth Classic.")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        ForEach(obd.devices, id: \.identifier) { device in
+                            Button {
+                                obd.connect(peripheral: device)
+                                showDevicePicker = false
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(device.name ?? "Неизвестное устройство")
+                                        .font(.system(size: 14, weight: .semibold))
+                                    Text(device.identifier.uuidString)
+                                        .font(.system(size: 10, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("Выбор ELM327")
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Обновить") { obd.startScan() }
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Закрыть") { showDevicePicker = false }
+                    }
+                }
+            }
+        }
         .alert("Безопасность", isPresented: $showSafety) {
             Button("Понятно", role: .cancel) { }
         } message: {
@@ -176,9 +215,9 @@ struct DashboardView: View {
     }
 
     private func carPlayDock(height: CGFloat) -> some View {
-        let btnSize: CGFloat = min(46, max(36, (height - 120) / 5.2))
+        let btnSize: CGFloat = min(40, max(30, (height - 155) / 5.6))
 
-        return VStack(spacing: 6) {
+        return VStack(spacing: 11) {
             VStack(spacing: 2) {
                 Text(Date.now.formatted(date: .omitted, time: .shortened))
                     .font(.system(size: 12, weight: .bold, design: .rounded))
@@ -230,9 +269,10 @@ struct DashboardView: View {
             .padding(.bottom, 6)
         }
         .frame(maxHeight: .infinity)
-        .padding(.vertical, 4)
+        .padding(.vertical, 10)
+        .padding(.horizontal, 4)
         .background(
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .fill(Color.white.opacity(0.07))
                 .overlay(
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -674,7 +714,12 @@ struct DashboardView: View {
                 Text(obd.statusText).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 Button {
-                    obd.isConnected ? obd.disconnect() : obd.startScan()
+                    if obd.isConnected {
+                        obd.disconnect()
+                    } else {
+                        obd.startScan()
+                        showDevicePicker = true
+                    }
                 } label: {
                     Text(obd.isConnected ? "ОТКЛ." : (obd.isScanning ? "ПОИСК…" : "НАЙТИ ELM"))
                         .font(.system(size: 10, weight: .bold))
@@ -749,6 +794,17 @@ struct DashboardView: View {
                 mapQuickButton("АЗС", icon: "fuelpump.fill", query: "АЗС")
                 mapQuickButton("Мойка", icon: "drop.fill", query: "Автомойка")
                 mapQuickButton("СТО", icon: "wrench.and.screwdriver.fill", query: "Автосервис")
+                Button {
+                    openYandexMaps(destination: selectedPlace)
+                } label: {
+                    Label("Я.Карты", systemImage: "location.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color(red: 0.96, green: 0.25, blue: 0.22), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(CarPlayPressStyle())
                 if activeRoute != nil || !searchResults.isEmpty {
                     Button {
                         activeRoute = nil
@@ -873,6 +929,29 @@ struct DashboardView: View {
                 .flatCard(cornerRadius: 14)
         }
         .buttonStyle(CarPlayPressStyle())
+    }
+
+    private func openYandexMaps(destination: MKMapItem?) {
+        if let dest = destination {
+            let lat = dest.placemark.coordinate.latitude
+            let lon = dest.placemark.coordinate.longitude
+            if let url = URL(string: "yandexmaps://maps.yandex.ru/?rtext=~\(lat),\(lon)&rtt=auto"),
+               UIApplication.shared.canOpenURL(url) {
+                UIApplication.shared.open(url)
+                return
+            }
+            if let webURL = URL(string: "https://yandex.ru/maps/?rtext=~\(lat),\(lon)&rtt=auto") {
+                UIApplication.shared.open(webURL)
+            }
+        } else {
+            if let url = URL(string: "yandexmaps://"), UIApplication.shared.canOpenURL(url) {
+                UIApplication.shared.open(url)
+                return
+            }
+            if let webURL = URL(string: "https://yandex.ru/maps/") {
+                UIApplication.shared.open(webURL)
+            }
+        }
     }
 
     private func performMapSearch(query: String) {
