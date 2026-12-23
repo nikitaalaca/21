@@ -43,6 +43,7 @@ struct DashboardView: View {
     @State private var activeRoute: MKRoute?
     @State private var isSearchingMap = false
     @State private var mapErrorText: String?
+    @State private var yandexRecenterTrigger = 0
 
     @State private var cameraPosition: MapCameraPosition = .region(
         MKCoordinateRegion(
@@ -799,6 +800,8 @@ struct DashboardView: View {
                 } label: {
                     Label("Я.Карты", systemImage: "location.fill")
                         .font(.system(size: 11, weight: .semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(.white)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
@@ -830,24 +833,21 @@ struct DashboardView: View {
             }
 
             ZStack(alignment: .bottom) {
-                Map(position: $cameraPosition, selection: $selectedPlace) {
-                    UserAnnotation()
-
-                    ForEach(searchResults, id: \.self) { item in
-                        Marker(item.name ?? "Место", coordinate: item.placemark.coordinate)
-                            .tint(carPlayOrange)
-                            .tag(item)
+                YandexNativeMapView(
+                    userCoordinate: gps.coordinate,
+                    centerOnUserTrigger: yandexRecenterTrigger
+                )
+                .overlay(alignment: .topTrailing) {
+                    Button {
+                        yandexRecenterTrigger += 1
+                    } label: {
+                        Image(systemName: "location.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .background(Color.black.opacity(0.65), in: Circle())
                     }
-
-                    if let route = activeRoute {
-                        MapPolyline(route.polyline)
-                            .stroke(accent, lineWidth: 5)
-                    }
-                }
-                .mapControls {
-                    MapUserLocationButton()
-                    MapCompass()
-                    MapScaleView()
+                    .padding(12)
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .overlay(
@@ -929,6 +929,16 @@ struct DashboardView: View {
                 .flatCard(cornerRadius: 14)
         }
         .buttonStyle(CarPlayPressStyle())
+    }
+
+    private func openYandexAlice() {
+        if let url = URL(string: "yandex://"), UIApplication.shared.canOpenURL(url) {
+            UIApplication.shared.open(url)
+            return
+        }
+        if let webURL = URL(string: "https://ya.ru/") {
+            UIApplication.shared.open(webURL)
+        }
     }
 
     private func openYandexMaps(destination: MKMapItem?) {

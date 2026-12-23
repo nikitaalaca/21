@@ -32,3 +32,9 @@ targets:
         INFOPLIST_KEY_LSApplicationQueriesSchemes_3: dgis
         INFOPLIST_KEY_LSApplicationQueriesSchemes_4: maps
         CODE_SIGNING_ALLOWED: NO
+
+
+packages:
+  YandexMapsMobile:
+    url: https://github.com/yandex/mapkit-ios-demo
+    from: 4.6.1
