@@ -835,7 +835,8 @@ struct DashboardView: View {
             ZStack(alignment: .bottom) {
                 YandexNativeMapView(
                     userCoordinate: gps.coordinate,
-                    centerOnUserTrigger: yandexRecenterTrigger
+                    centerOnUserTrigger: yandexRecenterTrigger,
+                    searchQuery: searchQuery
                 )
                 .overlay(alignment: .topTrailing) {
                     Button {

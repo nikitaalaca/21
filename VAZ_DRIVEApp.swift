@@ -1,17 +1,7 @@
 import SwiftUI
-#if canImport(YandexMapsMobile)
-import YandexMapsMobile
-#endif
-
 
 @main
 struct VAZ_DRIVEApp: App {
-    init() {
-        #if canImport(YandexMapsMobile)
-        YMKMapKit.setApiKey("ВСТАВЬТЕ_ВАШ_API_КЛЮЧ_YANDEX_MAPKIT")
-        YMKMapKit.sharedInstance()
-        #endif
-    }
     @StateObject private var bluetooth = BluetoothOBDManager()
     @StateObject private var mediaPlayer = MediaPlayerManager()
     @StateObject private var gps = GPSLocationManager()
