@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import MapKit
 import Charts
@@ -44,6 +45,50 @@ struct DashboardView: View {
     @State private var isSearchingMap = false
     @State private var mapErrorText: String?
     @State private var yandexRecenterTrigger = 0
+
+    // 10+ новых практичных функций
+    @AppStorage("vazdrive.parkingLat") private var parkingLat: Double = 0
+    @AppStorage("vazdrive.parkingLon") private var parkingLon: Double = 0
+    @AppStorage("vazdrive.parkingNote") private var parkingNote: String = ""
+    @AppStorage("vazdrive.fuelPrice") private var fuelPriceRub: Double = 58.5
+    @AppStorage("vazdrive.speedLimit") private var speedLimitKmh: Double = 80
+    @AppStorage("vazdrive.refuelLog") private var refuelLogText: String = ""
+    @State private var refuelLitersInput: String = "20"
+    @State private var tireFL: String = "2.2"
+    @State private var tireFR: String = "2.2"
+    @State private var tireRL: String = "2.1"
+    @State private var tireRR: String = "2.1"
+    @State private var flashlightOn = false
+    @State private var tripTimerRunning = false
+    @State private var tripStartDate: Date?
+    @State private var costKmInput: String = "100"
+
+    // 20 дополнительных функций (11–30)
+    @AppStorage("vazdrive.oilChangeKm") private var oilChangeIntervalKm: Int = 7500
+    @AppStorage("vazdrive.lastOilKm") private var lastOilKm: Int = 140000
+    @AppStorage("vazdrive.vinText") private var vinText: String = "XTA211440..."
+    @AppStorage("vazdrive.insuranceDate") private var insuranceDateText: String = "2027-04-15"
+    @AppStorage("vazdrive.washCount") private var washCount: Int = 0
+    @AppStorage("vazdrive.expensesTotal") private var expensesTotalRub: Double = 0
+    @AppStorage("vazdrive.carNote") private var carNoteText: String = ""
+    @AppStorage("vazdrive.winterMode") private var winterMode: Bool = false
+    @AppStorage("vazdrive.warmUpTargetC") private var warmUpTargetC: Double = 55
+    @AppStorage("vazdrive.antiFreezeCheck") private var antiFreezeCheck: String = "Норма (-40°C)"
+    @AppStorage("vazdrive.brakeFluidDate") private var brakeFluidDate: String = "2026-08-01"
+    @AppStorage("vazdrive.sparkPlugsKm") private var sparkPlugsLastKm: Int = 132000
+    @AppStorage("vazdrive.timingBeltKm") private var timingBeltLastKm: Int = 120000
+    @State private var expenseInputRub: String = "500"
+    @State private var engineDisplacementL: String = "1.6"
+    @State private var avgSpeedInput: String = "75"
+    @State private var routeDistInput: String = "240"
+    @State private var checkEngineHint: String = "Нажмите «Проверить» для подсказки"
+    @State private var checklistLights = false
+    @State private var checklistOil = false
+    @State private var checklistTires = false
+    @State private var checklistWasher = false
+    @State private var strobeOn = false
+    @State private var batteryHealthText = "Нажмите «Оценить»"
+    @State private var altitudeText = "—"
 
     @State private var cameraPosition: MapCameraPosition = .region(
         MKCoordinateRegion(
@@ -126,35 +171,46 @@ struct DashboardView: View {
 
     private var portraitTabRoot: some View {
         let pageBg = nightMode ? Color(red: 0.04, green: 0.05, blue: 0.07) : Color(red: 0.955, green: 0.96, blue: 0.975)
-        return GeometryReader { geo in
-            HStack(spacing: 6) {
-                carPlayDock(height: max(520, geo.size.height - 20))
-                    .frame(width: 62)
-                    .padding(.vertical, 8)
-                    .padding(.leading, 6)
-
-                VStack(spacing: 0) {
-                    topBar
-                    Group {
-                        switch selectedTab {
-                        case 0:
-                            home
-                        case 1:
-                            maps
-                        case 2:
-                            mediaView(isLandscape: false)
-                        case 3:
-                            diagnostics
-                        case 5:
-                            carPlaySplitDashboard
-                        default:
-                            settings
-                        }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+        return TabView(selection: $selectedTab) {
+            VStack(spacing: 0) {
+                topBar
+                home
             }
             .background(pageBg.ignoresSafeArea())
+            .tabItem { Label("Главная", systemImage: "house.fill") }
+            .tag(0)
+
+            VStack(spacing: 0) {
+                topBar
+                maps
+            }
+            .background(pageBg.ignoresSafeArea())
+            .tabItem { Label("Карты", systemImage: "map.fill") }
+            .tag(1)
+
+            VStack(spacing: 0) {
+                topBar
+                mediaView(isLandscape: false)
+            }
+            .background(pageBg.ignoresSafeArea())
+            .tabItem { Label("Музыка", systemImage: "music.note") }
+            .tag(2)
+
+            VStack(spacing: 0) {
+                topBar
+                diagnostics
+            }
+            .background(pageBg.ignoresSafeArea())
+            .tabItem { Label("Авто", systemImage: "waveform.path.ecg") }
+            .tag(3)
+
+            VStack(spacing: 0) {
+                topBar
+                settings
+            }
+            .background(pageBg.ignoresSafeArea())
+            .tabItem { Label("Ещё", systemImage: "slider.horizontal.3") }
+            .tag(4)
         }
     }
 
@@ -791,38 +847,43 @@ struct DashboardView: View {
                 .disabled(searchQuery.trimmingCharacters(in: .whitespaces).isEmpty || isSearchingMap)
             }
 
-            HStack(spacing: 8) {
-                mapQuickButton("АЗС", icon: "fuelpump.fill", query: "АЗС")
-                mapQuickButton("Мойка", icon: "drop.fill", query: "Автомойка")
-                mapQuickButton("СТО", icon: "wrench.and.screwdriver.fill", query: "Автосервис")
-                Button {
-                    openGoogleMaps(destination: selectedPlace)
-                } label: {
-                    Label("Google", systemImage: "map.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(Color(red: 0.13, green: 0.48, blue: 0.95), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .buttonStyle(CarPlayPressStyle())
-                if activeRoute != nil || !searchResults.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    mapQuickButton("АЗС", icon: "fuelpump.fill", query: "АЗС")
+                    mapQuickButton("Мойка", icon: "drop.fill", query: "Автомойка")
+                    mapQuickButton("СТО", icon: "wrench.and.screwdriver.fill", query: "Автосервис")
+                    mapQuickButton("Шиномонтаж", icon: "tirepressure", query: "Шиномонтаж")
+                    mapQuickButton("Парковка", icon: "parkingsign.circle.fill", query: "Парковка")
                     Button {
-                        activeRoute = nil
-                        selectedPlace = nil
-                        searchResults = []
-                        mapErrorText = nil
+                        openGoogleMaps(destination: selectedPlace)
                     } label: {
-                        Label("Сброс", systemImage: "xmark")
+                        Label("Google", systemImage: "map.fill")
                             .font(.system(size: 11, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(.white)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
-                            .flatCard(cornerRadius: 14)
+                            .background(Color(red: 0.13, green: 0.48, blue: 0.95), in: Capsule())
                     }
                     .buttonStyle(CarPlayPressStyle())
+                    if activeRoute != nil || !searchResults.isEmpty {
+                        Button {
+                            activeRoute = nil
+                            selectedPlace = nil
+                            searchResults = []
+                            mapErrorText = nil
+                        } label: {
+                            Image(systemName: "xmark")
+                                .font(.system(size: 11, weight: .bold))
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 8)
+                                .flatCard(cornerRadius: 999)
+                        }
+                        .buttonStyle(CarPlayPressStyle())
+                    }
                 }
+                .padding(.vertical, 1)
             }
 
             if let err = mapErrorText {
@@ -927,9 +988,11 @@ struct DashboardView: View {
         } label: {
             Label(title, systemImage: icon)
                 .font(.system(size: 11, weight: .semibold))
-                .frame(maxWidth: .infinity)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .flatCard(cornerRadius: 14)
+                .flatCard(cornerRadius: 999)
         }
         .buttonStyle(CarPlayPressStyle())
     }
@@ -1289,6 +1352,475 @@ struct DashboardView: View {
                     diagnosticRow("Мин. напряжение", obd.tripMinVoltage < 90 ? String(format: "%.2f V", obd.tripMinVoltage) : "—")
                 }.padding(16).flatCard(cornerRadius: 22)
 
+                // 10 новых практичных авто-функций
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("ИНСТРУМЕНТЫ ВОДИТЕЛЯ (10 ФУНКЦИЙ)")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+
+                    // 1. Парковочный маяк (Где моя машина)
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("1. Где моя машина", systemImage: "parkingsign.circle.fill")
+                                .font(.system(size: 12, weight: .bold))
+                            Text(parkingLat != 0 ? String(format: "Сохранено: %.5f, %.5f", parkingLat, parkingLon) : "Точка не сохранена")
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Запомнить") {
+                            if let c = gps.coordinate {
+                                parkingLat = c.latitude
+                                parkingLon = c.longitude
+                                parkingNote = Date.now.formatted(date: .omitted, time: .shortened)
+                            }
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                        if parkingLat != 0 {
+                            Button("Найти") {
+                                if let url = URL(string: "https://www.google.com/maps/dir/?api=1&destination=\(parkingLat),\(parkingLon)&travelmode=walking") {
+                                    UIApplication.shared.open(url)
+                                }
+                            }
+                            .font(.system(size: 11, weight: .semibold))
+                            .buttonStyle(.bordered)
+                        }
+                    }
+
+                    Divider()
+
+                    // 2. Калькулятор стоимости поездки
+                    HStack(spacing: 8) {
+                        Label("2. Стоимость поездки", systemImage: "rublesign.circle.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        Spacer()
+                        let dist = Double(costKmInput.replacingOccurrences(of: ",", with: ".")) ?? 100
+                        let cons = obd.instantFuelL100km ?? 8.2
+                        let cost = (dist / 100.0) * cons * fuelPriceRub
+                        TextField("км", text: $costKmInput)
+                            .keyboardType(.decimalPad)
+                            .frame(width: 48)
+                            .textFieldStyle(.roundedBorder)
+                        Text(String(format: "%.0f ₽", cost))
+                            .font(.system(size: 12, weight: .bold, design: .rounded))
+                            .foregroundStyle(accent)
+                    }
+
+                    // 3. Цена бензина
+                    HStack {
+                        Label("3. Цена бензина", systemImage: "fuelpump.circle.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        Spacer()
+                        Text(String(format: "%.1f ₽/л", fuelPriceRub))
+                            .font(.system(size: 12, weight: .semibold))
+                        Stepper("", value: $fuelPriceRub, in: 40...90, step: 0.5)
+                            .labelsHidden()
+                    }
+
+                    Divider()
+
+                    // 4. Журнал заправок (быстрое добавление)
+                    HStack(spacing: 8) {
+                        Label("4. Заправка (л)", systemImage: "drop.circle.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        Spacer()
+                        TextField("л", text: $refuelLitersInput)
+                            .keyboardType(.decimalPad)
+                            .frame(width: 48)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Записать") {
+                            let stamp = Date.now.formatted(date: .numeric, time: .shortened)
+                            let liters = Double(refuelLitersInput.replacingOccurrences(of: ",", with: ".")) ?? 0
+                            let sum = liters * fuelPriceRub
+                            let entry = "\(stamp): \(refuelLitersInput) л (\(Int(sum)) ₽)"
+                            refuelLogText = refuelLogText.isEmpty ? entry : entry + "\n" + refuelLogText
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                    }
+                    if !refuelLogText.isEmpty {
+                        Text(refuelLogText.split(separator: "\n").prefix(2).joined(separator: "\n"))
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Divider()
+
+                    // 5. Предупреждение о превышении скорости
+                    HStack {
+                        Label("5. Лимит скорости", systemImage: "speedometer")
+                            .font(.system(size: 12, weight: .bold))
+                        Spacer()
+                        let cur = Int((obd.speedKmh ?? gps.speedKmh).rounded())
+                        Text("\(Int(speedLimitKmh)) км/ч")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(Double(cur) > speedLimitKmh ? .red : .primary)
+                        Stepper("", value: $speedLimitKmh, in: 40...160, step: 10)
+                            .labelsHidden()
+                    }
+
+                    // 6. Контроль давления в шинах (ручной чек-лист)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("6. Давление в шинах (бар)", systemImage: "gauge.with.dots.needle.67percent")
+                            .font(.system(size: 12, weight: .bold))
+                        HStack(spacing: 8) {
+                            TextField("ПЛ", text: $tireFL).textFieldStyle(.roundedBorder)
+                            TextField("ПП", text: $tireFR).textFieldStyle(.roundedBorder)
+                            TextField("ЗЛ", text: $tireRL).textFieldStyle(.roundedBorder)
+                            TextField("ЗП", text: $tireRR).textFieldStyle(.roundedBorder)
+                        }
+                        .font(.system(size: 11, design: .monospaced))
+                    }
+
+                    Divider()
+
+                    // 7. Таймер поездки
+                    HStack {
+                        Label("7. Таймер поездки", systemImage: "timer")
+                            .font(.system(size: 12, weight: .bold))
+                        Spacer()
+                        Button(tripTimerRunning ? "Стоп" : "Старт") {
+                            if tripTimerRunning {
+                                tripTimerRunning = false
+                            } else {
+                                tripStartDate = Date()
+                                tripTimerRunning = true
+                            }
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .buttonStyle(.borderedProminent)
+                        .tint(tripTimerRunning ? .red : .green)
+                    }
+
+                    // 8. Фонарик (осмотр под капотом) + 9. SOS + 10. Чек-лист перед выездом
+                    HStack(spacing: 8) {
+                        Button {
+                            flashlightOn.toggle()
+                            toggleTorch(on: flashlightOn)
+                        } label: {
+                            Label("8. Фонарик", systemImage: flashlightOn ? "flashlight.on.fill" : "flashlight.off.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(flashlightOn ? .orange : .gray)
+
+                        Button {
+                            if let url = URL(string: "tel://112") {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            Label("9. SOS 112", systemImage: "phone.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+
+                        Button {
+                            UIPasteboard.general.string = "VAZ-2114 M73\nОЖ: \(obd.coolant.map { "\(Int($0))°C" } ?? "—")\nАКБ: \((obd.voltage ?? obd.adapterVoltage).map { String(format: "%.2fV", $0) } ?? "—")\nШины: \(tireFL)/\(tireFR)/\(tireRL)/\(tireRR)"
+                        } label: {
+                            Label("10. Отчёт", systemImage: "doc.on.doc.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                }
+                .padding(16)
+                .flatCard(cornerRadius: 22)
+
+                // 20 дополнительных функций (11–30)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("РАСШИРЕННЫЕ ФУНКЦИИ АВТО (11–30)")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.secondary)
+
+                    // 11. Ресурс масла
+                    HStack {
+                        Label("11. Остаток до замены масла", systemImage: "drop.triangle.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        Spacer()
+                        let leftOil = max(0, oilChangeIntervalKm - (obd.odometerKm - lastOilKm))
+                        Text("\(leftOil) км")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(leftOil < 1000 ? .orange : .green)
+                        Button("Сброс") { lastOilKm = obd.odometerKm }
+                            .font(.system(size: 11, weight: .semibold))
+                            .buttonStyle(.bordered)
+                    }
+
+                    // 12. Ресурс ремня ГРМ
+                    HStack {
+                        Label("12. Ремень ГРМ (40 000 км)", systemImage: "arrow.triangle.2.circlepath.circle.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        Spacer()
+                        let leftBelt = max(0, 40000 - (obd.odometerKm - timingBeltLastKm))
+                        Text("\(leftBelt) км")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(leftBelt < 5000 ? .red : .primary)
+                        Button("Заменил") { timingBeltLastKm = obd.odometerKm }
+                            .font(.system(size: 11, weight: .semibold))
+                            .buttonStyle(.bordered)
+                    }
+
+                    // 13. Ресурс свечей зажигания
+                    HStack {
+                        Label("13. Свечи зажигания (20 000 км)", systemImage: "bolt.circle.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        Spacer()
+                        let leftPlugs = max(0, 20000 - (obd.odometerKm - sparkPlugsLastKm))
+                        Text("\(leftPlugs) км")
+                            .font(.system(size: 12, weight: .bold))
+                        Button("Заменил") { sparkPlugsLastKm = obd.odometerKm }
+                            .font(.system(size: 11, weight: .semibold))
+                            .buttonStyle(.bordered)
+                    }
+
+                    Divider()
+
+                    // 14. Учёт всех расходов на авто
+                    HStack(spacing: 8) {
+                        Label("14. Расходы (₽)", systemImage: "banknote.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        Spacer()
+                        Text(String(format: "%.0f ₽", expensesTotalRub))
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(accent)
+                        TextField("₽", text: $expenseInputRub)
+                            .keyboardType(.decimalPad)
+                            .frame(width: 58)
+                            .textFieldStyle(.roundedBorder)
+                        Button("+") {
+                            let val = Double(expenseInputRub.replacingOccurrences(of: ",", with: ".")) ?? 0
+                            expensesTotalRub += max(0, val)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                    }
+
+                    // 15. Счётчик моек
+                    HStack {
+                        Label("15. Счётчик моек", systemImage: "bubbles.and.sparkles.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        Spacer()
+                        Text("\(washCount) раз")
+                            .font(.system(size: 12, weight: .bold))
+                        Button("+1 мойка") { washCount += 1 }
+                            .font(.system(size: 11, weight: .semibold))
+                            .buttonStyle(.bordered)
+                    }
+
+                    // 16. Зимний режим (индикатор прогрева)
+                    Toggle(isOn: $winterMode) {
+                        Label("16. Зимний режим (прогрев до \(Int(warmUpTargetC))°C)", systemImage: "snowflake")
+                            .font(.system(size: 12, weight: .bold))
+                    }
+                    .tint(.cyan)
+
+                    if winterMode {
+                        HStack {
+                            Text("Порог готовности ОЖ: \(Int(warmUpTargetC))°C")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                            Slider(value: $warmUpTargetC, in: 40...85, step: 5)
+                                .tint(.cyan)
+                        }
+                    }
+
+                    Divider()
+
+                    // 17. Калькулятор времени в пути
+                    HStack(spacing: 6) {
+                        Label("17. Время в пути", systemImage: "clock.fill")
+                            .font(.system(size: 12, weight: .bold))
+                        Spacer()
+                        TextField("км", text: $routeDistInput)
+                            .keyboardType(.decimalPad)
+                            .frame(width: 48)
+                            .textFieldStyle(.roundedBorder)
+                        TextField("км/ч", text: $avgSpeedInput)
+                            .keyboardType(.decimalPad)
+                            .frame(width: 48)
+                            .textFieldStyle(.roundedBorder)
+                        let d = Double(routeDistInput.replacingOccurrences(of: ",", with: ".")) ?? 240
+                        let s = max(1, Double(avgSpeedInput.replacingOccurrences(of: ",", with: ".")) ?? 75)
+                        let h = d / s
+                        Text(String(format: "%.1f ч", h))
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(accent)
+                    }
+
+                    // 18. Расширенная оценка здоровья АКБ
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("18. Здоровье АКБ", systemImage: "battery.100percent")
+                                .font(.system(size: 12, weight: .bold))
+                            Text(batteryHealthText)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Оценить") {
+                            let v = obd.voltage ?? obd.adapterVoltage ?? 0
+                            if v == 0 {
+                                batteryHealthText = "Нет данных напряжения"
+                            } else if v >= 13.8 {
+                                batteryHealthText = String(format: "%.2fV — генератор в норме", v)
+                            } else if v >= 12.4 {
+                                batteryHealthText = String(format: "%.2fV — АКБ заряжен", v)
+                            } else {
+                                batteryHealthText = String(format: "%.2fV — низкий заряд!", v)
+                            }
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+                    }
+
+                    // 19. Быстрая диагностика по оборотам/ОЖ
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("19. Экспресс-проверка ЭБУ", systemImage: "stethoscope")
+                                .font(.system(size: 12, weight: .bold))
+                            Text(checkEngineHint)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("Проверить") {
+                            let c = obd.coolant ?? 0
+                            let r = obd.rpm ?? 0
+                            if c > 100 {
+                                checkEngineHint = "Риск перегрева! Проверьте вентилятор."
+                            } else if r > 1200 && c > 75 {
+                                checkEngineHint = "Повышенный ХХ — проверьте РХХ/подсос."
+                            } else if !obd.dtcCodes.isEmpty {
+                                checkEngineHint = "Есть ошибки DTC (\(obd.dtcCodes.count))."
+                            } else {
+                                checkEngineHint = "Показатели в пределах нормы."
+                            }
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .buttonStyle(.bordered)
+                    }
+
+                    Divider()
+
+                    // 20. VIN-номер (копирование в 1 тап)
+                    HStack {
+                        Label("20. VIN", systemImage: "barcode")
+                            .font(.system(size: 12, weight: .bold))
+                        TextField("VIN", text: $vinText)
+                            .font(.system(size: 11, design: .monospaced))
+                            .textFieldStyle(.roundedBorder)
+                        Button("Копия") { UIPasteboard.general.string = vinText }
+                            .font(.system(size: 11, weight: .semibold))
+                            .buttonStyle(.bordered)
+                    }
+
+                    // 21. Дата окончания ОСАГО
+                    HStack {
+                        Label("21. ОСАГО до", systemImage: "shield.lefthalf.filled")
+                            .font(.system(size: 12, weight: .bold))
+                        Spacer()
+                        TextField("ГГГГ-ММ-ДД", text: $insuranceDateText)
+                            .font(.system(size: 11, design: .monospaced))
+                            .frame(width: 110)
+                            .textFieldStyle(.roundedBorder)
+                    }
+
+                    // 22. Плотность антифриза (заметка)
+                    HStack {
+                        Label("22. Антифриз", systemImage: "thermometer.snowflake")
+                            .font(.system(size: 12, weight: .bold))
+                        Spacer()
+                        TextField("Статус", text: $antiFreezeCheck)
+                            .font(.system(size: 11))
+                            .frame(width: 130)
+                            .textFieldStyle(.roundedBorder)
+                    }
+
+                    // 23. Тормозная жидкость
+                    HStack {
+                        Label("23. Тормозная жидкость", systemImage: "exclamationmark.brakesignal")
+                            .font(.system(size: 12, weight: .bold))
+                        Spacer()
+                        TextField("Дата", text: $brakeFluidDate)
+                            .font(.system(size: 11, design: .monospaced))
+                            .frame(width: 110)
+                            .textFieldStyle(.roundedBorder)
+                    }
+
+                    Divider()
+
+                    // 24–27. Чек-лист перед дальней дорогой
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("24–27. ЧЕК-ЛИСТ ПЕРЕД ВЫЕЗДОМ")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.secondary)
+                        HStack(spacing: 10) {
+                            Toggle("Свет", isOn: $checklistLights).toggleStyle(.button).tint(.green)
+                            Toggle("Масло", isOn: $checklistOil).toggleStyle(.button).tint(.green)
+                            Toggle("Шины", isOn: $checklistTires).toggleStyle(.button).tint(.green)
+                            Toggle("Омыватель", isOn: $checklistWasher).toggleStyle(.button).tint(.green)
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                    }
+
+                    // 28. Заметка водителя (код краски, размеры шин, запчасти)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("28. Заметка по авто", systemImage: "note.text")
+                            .font(.system(size: 12, weight: .bold))
+                        TextField("Например: ремень Gates, масло 5W-40…", text: $carNoteText)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11))
+                    }
+
+                    // 29. Координаты для эвакуатора + 30. Кнопка экстренного копирования локации
+                    HStack(spacing: 8) {
+                        Button {
+                            if let c = gps.coordinate {
+                                let txt = String(format: "Моё авто: https://maps.google.com/?q=%.6f,%.6f", c.latitude, c.longitude)
+                                UIPasteboard.general.string = txt
+                                altitudeText = "Скопировано!"
+                            } else {
+                                altitudeText = "Нет GPS"
+                            }
+                        } label: {
+                            Label("29. Координаты", systemImage: "location.circle.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(accent)
+
+                        Button {
+                            UIPasteboard.general.string = "VAZ-2114 M73 · VIN: \(vinText)\nОСАГО до: \(insuranceDateText)\nРасходы: \(Int(expensesTotalRub)) ₽\nМойки: \(washCount)\nЗаметка: \(carNoteText)"
+                        } label: {
+                            Label("30. Полный паспорт", systemImage: "person.text.rectangle.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.bordered)
+                    }
+                    if altitudeText != "—" {
+                        Text(altitudeText)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(16)
+                .flatCard(cornerRadius: 22)
+
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
                         Text("КОДЫ ОШИБОК (DTC)").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
@@ -1415,4 +1947,16 @@ struct DashboardView: View {
             }.padding(.vertical, 13)
         }.buttonStyle(.plain)
     }
+
+    private func toggleTorch(on: Bool) {
+        guard let device = AVCaptureDevice.default(for: .video), device.hasTorch else { return }
+        do {
+            try device.lockForConfiguration()
+            device.torchMode = on ? .on : .off
+            device.unlockForConfiguration()
+        } catch {
+            // ignore hardware lock error
+        }
+    }
+
 }
